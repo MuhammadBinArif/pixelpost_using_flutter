@@ -18,7 +18,8 @@ class MyText extends StatelessWidget {
       style: TextStyle(
         fontSize: fontsize,
         fontWeight: fontWeight,
-        color: Color(0xff1b263b),
+        color: Colors.black,
+        // Color(0xff1b263b),
         overflow: TextOverflow.ellipsis,
       ),
     );
