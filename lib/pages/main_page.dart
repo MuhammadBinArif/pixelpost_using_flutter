@@ -39,8 +39,8 @@ class _MainPageState extends State<MainPage> {
           BottomNavigationBarItem(icon: Icon(Icons.person), label: 'Profile'),
         ],
         currentIndex: _selectedIndex,
-        selectedItemColor: Colors.blue,
-        unselectedItemColor: Colors.grey,
+        selectedItemColor: Color.fromARGB(255, 100, 125, 255),
+        unselectedItemColor: Colors.grey[300],
         onTap: _onItemTapped,
       ),
     );

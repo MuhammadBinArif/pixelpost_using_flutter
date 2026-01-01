@@ -33,6 +33,7 @@ class HomePage extends StatelessWidget {
                       "Find articles that are very interseting\nfor your life",
                   fontsize: 16,
                   fontWeight: FontWeight.w400,
+                  color: Colors.grey,
                 ),
                 SizedBox(height: height * 0.02),
                 ClipRRect(
@@ -52,6 +53,7 @@ class HomePage extends StatelessWidget {
                   text: "By Josepth gard",
                   fontsize: 14,
                   fontWeight: FontWeight.w300,
+                  color: Colors.grey,
                 ),
                 SizedBox(height: height * 0.02),
                 Row(
@@ -62,6 +64,7 @@ class HomePage extends StatelessWidget {
                       text: "See All",
                       fontsize: 14,
                       fontWeight: FontWeight.w400,
+                      color: Colors.grey,
                     ),
                   ],
                 ),

@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:pixelpost_using_flutter/widgets/my_chip.dart';
+import 'package:pixelpost_using_flutter/widgets/my_popular_article.dart';
 import 'package:pixelpost_using_flutter/widgets/my_text.dart';
 
 class ExplorePage extends StatelessWidget {
@@ -30,6 +32,7 @@ class ExplorePage extends StatelessWidget {
                   text: "Explore your favourite articles",
                   fontsize: 18,
                   fontWeight: FontWeight.w400,
+                  color: Colors.grey,
                 ),
                 SizedBox(height: height * 0.03),
                 SizedBox(
@@ -53,42 +56,65 @@ class ExplorePage extends StatelessWidget {
                   ),
                 ),
                 SizedBox(height: height * 0.02),
-                Chip(
-                  label: Text('Technology'),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(20),
-                  ),
+                Row(
+                  children: [
+                    MyChip(label: 'Technology'),
+                    SizedBox(width: width * 0.03),
+                    MyChip(label: 'Science'),
+                    SizedBox(width: width * 0.03),
+                    MyChip(label: 'Health'),
+                  ],
                 ),
-                Chip(
-                  label: Text('Science'),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(20),
-                  ),
+                Row(
+                  children: [
+                    MyChip(label: 'Business'),
+                    SizedBox(width: width * 0.03),
+                    MyChip(label: 'Entertainment'),
+                    SizedBox(width: width * 0.03),
+                    MyChip(label: 'Sports'),
+                  ],
                 ),
-                Chip(
-                  label: Text('Health'),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(20),
-                  ),
+                SizedBox(height: height * 0.02),
+                Row(
+                  children: [
+                    const Text(
+                      "Recommendation",
+                      style: TextStyle(
+                        fontSize: 22,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    SizedBox(width: width * 0.25),
+                    const Text(
+                      "See All",
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w400,
+                        color: Colors.grey,
+                      ),
+                    ),
+                  ],
                 ),
-                Chip(
-                  label: Text('Business'),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(20),
-                  ),
-                ),
-                Chip(
-                  label: Text('Entertainment'),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(20),
-                  ),
-                ),
-                Chip(
-                  label: Text('Sports'),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(20),
-                  ),
-                ),
+                SizedBox(height: height * 0.03),
+                MyPopularArticle(),
+                SizedBox(height: height * 0.03),
+                MyPopularArticle(),
+                SizedBox(height: height * 0.03),
+                MyPopularArticle(),
+                SizedBox(height: height * 0.03),
+                MyPopularArticle(),
+                SizedBox(height: height * 0.03),
+                MyPopularArticle(),
+                SizedBox(height: height * 0.03),
+                MyPopularArticle(),
+                SizedBox(height: height * 0.03),
+                MyPopularArticle(),
+                SizedBox(height: height * 0.03),
+                MyPopularArticle(),
+                SizedBox(height: height * 0.03),
+                MyPopularArticle(),
+                // It is best to use ListView.builder here
+                // ListView.builder(itemBuilder: ),
               ],
             ),
           ),
