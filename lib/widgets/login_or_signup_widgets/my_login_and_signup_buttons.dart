@@ -15,6 +15,7 @@ class MyLoginAndSignupButtons extends StatelessWidget {
         MyButton(
           width: width * 0.4,
           height: height * 0.07,
+          onTap: () {},
           child: Center(
             child: MyText(text: "Sign Up", color: Colors.white),
           ),
@@ -23,6 +24,8 @@ class MyLoginAndSignupButtons extends StatelessWidget {
         MyButton(
           width: width * 0.4,
           height: height * 0.07,
+          onTap: () {},
+          color: Colors.grey,
           child: Center(
             child: MyText(text: "Login", color: Colors.white),
           ),

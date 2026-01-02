@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:pixelpost_using_flutter/widgets/login_or_signup_widgets/my_image.dart';
+import 'package:pixelpost_using_flutter/widgets/login_or_signup_widgets/my_login_and_signup_buttons.dart';
 import 'package:pixelpost_using_flutter/widgets/my_text.dart';
 
 class LoginOrSignupPage extends StatelessWidget {
@@ -18,7 +19,7 @@ class LoginOrSignupPage extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               MyImage(),
-              SizedBox(height: height * 0.08),
+              SizedBox(height: height * 0.15),
               MyText(
                 text: "Read Articles",
                 fontsize: 40,
@@ -34,26 +35,7 @@ class LoginOrSignupPage extends StatelessWidget {
                 ),
               ),
               SizedBox(height: height * 0.05),
-              Row(
-                children: [
-                  Container(
-                    decoration: BoxDecoration(
-                      color: Colors.blue,
-                      borderRadius: BorderRadius.circular(10),
-                      // border: Border.all(),
-                    ),
-                    width: width * 0.4,
-                    height: height * 0.07,
-
-                    child: Center(
-                      child: MyText(text: "Sign Up", color: Colors.white),
-                    ),
-                  ),
-                  // ElevatedButton(onPressed: () {}, child: const Text("Login")),
-                  // SizedBox(width: width * 0.05),
-                  // ElevatedButton(onPressed: () {}, child: const Text("Signup")),
-                ],
-              ),
+              MyLoginAndSignupButtons(),
             ],
           ),
         ),
