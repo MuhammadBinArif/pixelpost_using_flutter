@@ -1,0 +1,33 @@
+import 'package:flutter/material.dart';
+import 'package:pixelpost_using_flutter/widgets/login_or_signup_widgets/my_button.dart';
+import 'package:pixelpost_using_flutter/widgets/my_text.dart';
+
+class MyLoginAndSignupButtons extends StatelessWidget {
+  const MyLoginAndSignupButtons({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    var size = MediaQuery.of(context).size;
+    var width = size.width;
+    var height = size.height;
+    return Row(
+      children: [
+        MyButton(
+          width: width * 0.4,
+          height: height * 0.07,
+          child: Center(
+            child: MyText(text: "Sign Up", color: Colors.white),
+          ),
+        ),
+        SizedBox(width: width * 0.05),
+        MyButton(
+          width: width * 0.4,
+          height: height * 0.07,
+          child: Center(
+            child: MyText(text: "Login", color: Colors.white),
+          ),
+        ),
+      ],
+    );
+  }
+}
