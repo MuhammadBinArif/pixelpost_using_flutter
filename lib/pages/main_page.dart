@@ -5,6 +5,8 @@ import 'package:pixelpost_using_flutter/pages/profile_page.dart';
 import 'package:pixelpost_using_flutter/pages/saved_page.dart';
 
 class MainPage extends StatefulWidget {
+  const MainPage({super.key});
+
   @override
   _MainPageState createState() => _MainPageState();
 }

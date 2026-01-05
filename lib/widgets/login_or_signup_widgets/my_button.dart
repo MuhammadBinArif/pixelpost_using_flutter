@@ -12,7 +12,7 @@ class MyButton extends StatelessWidget {
     required this.height,
     required this.child,
     required this.onTap,
-    this.color = Colors.blue,
+    this.color = const Color.fromARGB(255, 100, 125, 255),
   });
 
   @override

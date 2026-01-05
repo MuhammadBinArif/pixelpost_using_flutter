@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:pixelpost_using_flutter/pages/page_view_page.dart';
 import 'package:pixelpost_using_flutter/widgets/login_or_signup_widgets/my_image.dart';
+
 import 'package:pixelpost_using_flutter/widgets/login_or_signup_widgets/my_login_and_signup_buttons.dart';
 import 'package:pixelpost_using_flutter/widgets/my_text.dart';
 
@@ -11,15 +13,18 @@ class LoginOrSignupPage extends StatelessWidget {
     var size = MediaQuery.of(context).size;
     var width = size.width;
     var height = size.height;
+
     return SafeArea(
       child: Scaffold(
+        backgroundColor: const Color.fromARGB(255, 255, 255, 255),
         body: Padding(
           padding: const EdgeInsets.all(20.0),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              MyImage(),
-              SizedBox(height: height * 0.15),
+              // MyImage(),
+              PageViewPage(),
+              SizedBox(height: height * 0.08),
               MyText(
                 text: "Read Articles",
                 fontsize: 40,
