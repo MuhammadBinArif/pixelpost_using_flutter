@@ -2,9 +2,14 @@ import 'package:flutter/material.dart';
 import 'package:pixelpost_using_flutter/pages/page1.dart';
 import 'package:smooth_page_indicator/smooth_page_indicator.dart';
 
-class PageViewPage extends StatelessWidget {
+class PageViewPage extends StatefulWidget {
   const PageViewPage({super.key});
 
+  @override
+  State<PageViewPage> createState() => _PageViewPageState();
+}
+
+class _PageViewPageState extends State<PageViewPage> {
   @override
   Widget build(BuildContext context) {
     var size = MediaQuery.of(context).size;
@@ -12,6 +17,12 @@ class PageViewPage extends StatelessWidget {
     var height = size.height;
 
     final PageController pageController = PageController(initialPage: 0);
+    @override
+    void dispose() {
+      pageController.dispose();
+      super.dispose();
+    }
+
     return Column(
       children: [
         SizedBox(
