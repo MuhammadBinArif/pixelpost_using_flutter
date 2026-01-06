@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:pixelpost_using_flutter/pages/login_page.dart';
+import 'package:pixelpost_using_flutter/pages/signup_page.dart';
 import 'package:pixelpost_using_flutter/widgets/login_or_signup_widgets/my_button.dart';
 import 'package:pixelpost_using_flutter/widgets/my_text.dart';
 
@@ -13,14 +14,7 @@ class MyLoginAndSignupButtons extends StatelessWidget {
     var height = size.height;
     return Row(
       children: [
-        MyButton(
-          width: width * 0.4,
-          height: height * 0.07,
-          onTap: () {},
-          child: Center(
-            child: MyText(text: "Sign Up", color: Colors.white),
-          ),
-        ),
+        SignupPage(),
         SizedBox(width: width * 0.08),
         LoginPage(),
         // MyButton(

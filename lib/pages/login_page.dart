@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'package:pixelpost_using_flutter/widgets/login_or_signup_widgets/my_button.dart';
-import 'package:pixelpost_using_flutter/widgets/login_widgets/my_column.dart';
+import 'package:pixelpost_using_flutter/widgets/login_widgets/my_column_login.dart';
 
 import 'package:pixelpost_using_flutter/widgets/my_text.dart';
 
@@ -18,11 +18,12 @@ class LoginPage extends StatelessWidget {
       height: height * 0.07,
       color: Colors.grey,
       child: Center(
-        child: MyText(text: "Login", color: Colors.white),
+        child: MyText(text: "Signup", color: Colors.white),
       ),
       onTap: () {
         showModalBottomSheet(
           context: context,
+
           isScrollControlled: true,
           shape: const RoundedRectangleBorder(
             borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
@@ -35,7 +36,7 @@ class LoginPage extends StatelessWidget {
                 bottom: MediaQuery.of(context).viewInsets.bottom,
                 top: 12,
               ),
-              child: MyColumn(),
+              child: MyColumnLogin(),
             );
           },
         );
