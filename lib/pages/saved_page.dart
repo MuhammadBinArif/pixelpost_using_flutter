@@ -63,6 +63,7 @@ class SavedPage extends StatelessWidget {
                 ),
                 SizedBox(height: height * 0.02),
                 MyMoodboardImage(),
+                SizedBox(height: height * 0.03),
                 Row(
                   children: [
                     MyText(text: "Nature", fontsize: 18),
