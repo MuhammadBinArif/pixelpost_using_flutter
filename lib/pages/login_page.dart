@@ -18,7 +18,7 @@ class LoginPage extends StatelessWidget {
       height: height * 0.07,
       color: Colors.grey,
       child: Center(
-        child: MyText(text: "Signup", color: Colors.white),
+        child: MyText(text: "Login", color: Colors.white),
       ),
       onTap: () {
         showModalBottomSheet(

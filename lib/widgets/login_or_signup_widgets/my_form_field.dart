@@ -6,6 +6,7 @@ class MyFormField extends StatelessWidget {
   final Widget? suffixIcon;
   final String? hintText;
   final bool obscureText;
+  final String? Function(String?)? validator;
   const MyFormField({
     super.key,
     required this.controller,
@@ -13,11 +14,13 @@ class MyFormField extends StatelessWidget {
     this.suffixIcon,
     this.hintText,
     this.obscureText = false,
+    this.validator,
   });
 
   @override
   Widget build(BuildContext context) {
-    return TextField(
+    return TextFormField(
+      validator: validator,
       controller: controller,
       obscureText: obscureText,
       decoration: InputDecoration(

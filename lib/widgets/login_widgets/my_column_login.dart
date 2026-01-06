@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:pixelpost_using_flutter/pages/home_page.dart';
+import 'package:pixelpost_using_flutter/pages/main_page.dart';
 import 'package:pixelpost_using_flutter/widgets/login_or_signup_widgets/my_button.dart';
 import 'package:pixelpost_using_flutter/widgets/login_or_signup_widgets/my_form_field.dart';
 import 'package:pixelpost_using_flutter/widgets/login_widgets/my_row_forgot_password.dart';
@@ -14,82 +16,129 @@ class MyColumnLogin extends StatefulWidget {
 }
 
 class _MyColumnLoginState extends State<MyColumnLogin> {
+  // ✅ Declare ALL state OUTSIDE build()
+  final TextEditingController emailController = TextEditingController();
+  final TextEditingController passwordController = TextEditingController();
+  final GlobalKey<FormState> _formKey = GlobalKey<FormState>();
+
+  @override
+  void dispose() {
+    emailController.dispose();
+    passwordController.dispose();
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) {
-    var size = MediaQuery.of(context).size;
-    var width = size.width;
-    var height = size.height;
-    final TextEditingController emailController = TextEditingController();
-    final TextEditingController passwordController = TextEditingController();
-
-    @override
-    void dispose() {
-      emailController.dispose();
-      passwordController.dispose();
-      super.dispose();
-    }
+    final size = MediaQuery.of(context).size;
+    final width = size.width;
+    final height = size.height;
 
     return SingleChildScrollView(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          // 👇 Custom drag handle (you control the color!)
-          MyBottomSheetHandle(),
-          SizedBox(height: height * 0.02),
+      child: Form(
+        key: _formKey, // 🔑 Attach Form key
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            MyBottomSheetHandle(),
+            SizedBox(height: height * 0.02),
+            const SizedBox(height: 16),
 
-          const SizedBox(height: 16),
-          // Your actual content
-          MyText(
-            text: "Welcome Back!",
-            fontsize: 28,
-            fontWeight: FontWeight.bold,
-          ),
-          SizedBox(height: height * 0.05),
-          MyText(
-            text: "Email Address",
-            color: Colors.grey,
-            fontsize: 15,
-            fontWeight: FontWeight.w500,
-          ),
-          SizedBox(height: height * 0.01),
-
-          MyFormField(
-            controller: emailController,
-            labelText: "Email",
-            suffixIcon: Icon(Icons.email),
-            hintText: "Enter your email",
-          ),
-          SizedBox(height: height * 0.035),
-          MyText(
-            text: "Password",
-            color: Colors.grey,
-            fontsize: 15,
-            fontWeight: FontWeight.w500,
-          ),
-          SizedBox(height: height * 0.01),
-          MyFormField(
-            controller: passwordController,
-            labelText: "Password",
-            suffixIcon: Icon(Icons.lock),
-            hintText: "Enter your password",
-            obscureText: true,
-          ),
-          SizedBox(height: height * 0.03),
-          MyRowForgotPassword(),
-          SizedBox(height: height * 0.055),
-          MyButton(
-            width: width * 0.9,
-            height: height * 0.07,
-            onTap: () {},
-            child: Center(
-              child: MyText(text: "Login", fontsize: 25, color: Colors.white),
+            MyText(
+              text: "Welcome Back!",
+              fontsize: 28,
+              fontWeight: FontWeight.bold,
             ),
-          ),
-          SizedBox(height: height * 0.08),
-          MyRowNoAccount(),
-          SizedBox(height: height * 0.08),
-        ],
+            SizedBox(height: height * 0.05),
+
+            MyText(
+              text: "Email Address",
+              color: Colors.grey,
+              fontsize: 15,
+              fontWeight: FontWeight.w500,
+            ),
+            SizedBox(height: height * 0.01),
+
+            // ✅ Email field with validator
+            MyFormField(
+              controller: emailController,
+              labelText: "Email",
+              suffixIcon: const Icon(Icons.email),
+              hintText: "Enter your email",
+              validator: (value) {
+                if (value == null || value.trim().isEmpty) {
+                  return 'Email is required';
+                }
+                final emailRegex = RegExp(r'^[^@]+@[^@]+\.[^@]+');
+                if (!emailRegex.hasMatch(value.trim())) {
+                  return 'Please enter a valid email';
+                }
+                return null;
+              },
+            ),
+            SizedBox(height: height * 0.035),
+
+            MyText(
+              text: "Password",
+              color: Colors.grey,
+              fontsize: 15,
+              fontWeight: FontWeight.w500,
+            ),
+            SizedBox(height: height * 0.01),
+
+            // ✅ Password field with validator
+            MyFormField(
+              controller: passwordController,
+              labelText: "Password",
+              suffixIcon: const Icon(Icons.lock),
+              hintText: "Enter your password",
+              obscureText: true,
+              validator: (value) {
+                if (value == null || value.isEmpty) {
+                  return 'Password is required';
+                }
+                if (value.length < 6) {
+                  return 'Password must be at least 6 characters';
+                }
+                return null;
+              },
+            ),
+            SizedBox(height: height * 0.03),
+            MyRowForgotPassword(),
+            SizedBox(height: height * 0.055),
+
+            // ✅ Login Button
+            MyButton(
+              width: width * 0.9,
+              height: height * 0.07,
+              onTap: () {
+                // 🔍 Force validation
+                if (_formKey.currentState!.validate()) {
+                  FocusScope.of(context).unfocus(); // hide keyboard
+
+                  // ✅ Show success or navigate
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('✅ Logging in...')),
+                  );
+
+                  // Example navigation
+                  Navigator.pushReplacement(
+                    context,
+                    MaterialPageRoute(builder: (_) => const MainPage()),
+                  );
+                }
+                // ❌ If invalid, TextFormField automatically shows error
+              },
+              child: Center(
+                child: MyText(text: "Login", fontsize: 25, color: Colors.white),
+              ),
+            ),
+            SizedBox(height: height * 0.08),
+            MyRowNoAccount(),
+            SizedBox(height: height * 0.08),
+          ],
+        ),
       ),
     );
   }

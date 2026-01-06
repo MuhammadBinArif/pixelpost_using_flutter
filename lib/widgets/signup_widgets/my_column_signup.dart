@@ -12,112 +12,178 @@ class MyColumnSignup extends StatefulWidget {
 }
 
 class _MyColumnSignupState extends State<MyColumnSignup> {
+  // ✅ Move ALL state OUTSIDE build()
+  final TextEditingController nameController = TextEditingController();
+  final TextEditingController emailController = TextEditingController();
+  final TextEditingController passwordController = TextEditingController();
+  final TextEditingController confirmPasswordController =
+      TextEditingController(); // 🔑 separate controller!
+  final GlobalKey<FormState> _formKey = GlobalKey<FormState>();
+
+  @override
+  void dispose() {
+    nameController.dispose();
+    emailController.dispose();
+    passwordController.dispose();
+    confirmPasswordController.dispose();
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) {
-    var size = MediaQuery.of(context).size;
-    var width = size.width;
-    var height = size.height;
-
-    final TextEditingController nameController = TextEditingController();
-    final TextEditingController emailController = TextEditingController();
-    final TextEditingController passwordController = TextEditingController();
-
-    @override
-    void dispose() {
-      emailController.dispose();
-      passwordController.dispose();
-      nameController.dispose();
-      super.dispose();
-    }
+    final size = MediaQuery.of(context).size;
+    final width = size.width;
+    final height = size.height;
 
     return SingleChildScrollView(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          // 👇 Custom drag handle (you control the color!)
-          MyBottomSheetHandle(),
-          SizedBox(height: height * 0.02),
+      child: Form(
+        key: _formKey, // 🔑 wrap in Form
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            MyBottomSheetHandle(),
+            SizedBox(height: height * 0.02),
+            const SizedBox(height: 16),
 
-          const SizedBox(height: 16),
-          // Your actual content
-          MyText(
-            text: "Create Account!",
-            fontsize: 28,
-            fontWeight: FontWeight.bold,
-          ),
-          SizedBox(height: height * 0.05),
-          MyText(
-            text: "Full Name",
-            color: Colors.grey,
-            fontsize: 15,
-            fontWeight: FontWeight.w500,
-          ),
-          SizedBox(height: height * 0.01),
-          MyFormField(
-            controller: nameController,
-            labelText: "Name",
-            suffixIcon: Icon(Icons.person),
-            hintText: "Enter your name",
-          ),
-          SizedBox(height: height * 0.03),
-          MyText(
-            text: "Email Address",
-            color: Colors.grey,
-            fontsize: 15,
-            fontWeight: FontWeight.w500,
-          ),
-          SizedBox(height: height * 0.01),
-
-          MyFormField(
-            controller: emailController,
-            labelText: "Email",
-            suffixIcon: Icon(Icons.email),
-            hintText: "Enter your email",
-          ),
-          SizedBox(height: height * 0.03),
-          MyText(
-            text: "Password",
-            color: Colors.grey,
-            fontsize: 15,
-            fontWeight: FontWeight.w500,
-          ),
-          SizedBox(height: height * 0.01),
-          MyFormField(
-            controller: passwordController,
-            labelText: "Password",
-            suffixIcon: Icon(Icons.lock),
-            hintText: "Enter your password",
-            obscureText: true,
-          ),
-          SizedBox(height: height * 0.03),
-          MyText(
-            text: "Re-Enter Password",
-            color: Colors.grey,
-            fontsize: 15,
-            fontWeight: FontWeight.w500,
-          ),
-          SizedBox(height: height * 0.01),
-          MyFormField(
-            controller: passwordController,
-            labelText: "Re-Password",
-            suffixIcon: Icon(Icons.lock),
-            hintText: "Enter your password",
-            obscureText: true,
-          ),
-          SizedBox(height: height * 0.03),
-
-          SizedBox(height: height * 0.055),
-          MyButton(
-            width: width * 0.9,
-            height: height * 0.07,
-            onTap: () {},
-            child: Center(
-              child: MyText(text: "Sign Up", fontsize: 25, color: Colors.white),
+            MyText(
+              text: "Create Account!",
+              fontsize: 28,
+              fontWeight: FontWeight.bold,
             ),
-          ),
-          SizedBox(height: height * 0.08),
-        ],
+            SizedBox(height: height * 0.05),
+
+            // 🔹 Name
+            MyText(
+              text: "Full Name",
+              color: Colors.grey,
+              fontsize: 15,
+              fontWeight: FontWeight.w500,
+            ),
+            SizedBox(height: height * 0.01),
+            MyFormField(
+              controller: nameController,
+              labelText: "Name",
+              suffixIcon: const Icon(Icons.person),
+              hintText: "Enter your name",
+              validator: (value) {
+                if (value == null || value.trim().isEmpty) {
+                  return 'Name is required';
+                }
+                if (value.trim().length < 2) {
+                  return 'Name must be at least 2 characters';
+                }
+                return null;
+              },
+            ),
+            SizedBox(height: height * 0.03),
+
+            // 🔹 Email
+            MyText(
+              text: "Email Address",
+              color: Colors.grey,
+              fontsize: 15,
+              fontWeight: FontWeight.w500,
+            ),
+            SizedBox(height: height * 0.01),
+            MyFormField(
+              controller: emailController,
+              labelText: "Email",
+              suffixIcon: const Icon(Icons.email),
+              hintText: "Enter your email",
+              validator: (value) {
+                if (value == null || value.trim().isEmpty) {
+                  return 'Email is required';
+                }
+                final emailRegex = RegExp(r'^[^@]+@[^@]+\.[^@]+');
+                if (!emailRegex.hasMatch(value.trim())) {
+                  return 'Please enter a valid email';
+                }
+                return null;
+              },
+            ),
+            SizedBox(height: height * 0.03),
+
+            // 🔹 Password
+            MyText(
+              text: "Password",
+              color: Colors.grey,
+              fontsize: 15,
+              fontWeight: FontWeight.w500,
+            ),
+            SizedBox(height: height * 0.01),
+            MyFormField(
+              controller: passwordController,
+              labelText: "Password",
+              suffixIcon: const Icon(Icons.lock),
+              hintText: "Enter your password",
+              obscureText: true,
+              validator: (value) {
+                if (value == null || value.isEmpty) {
+                  return 'Password is required';
+                }
+                if (value.length < 6) {
+                  return 'Password must be at least 6 characters';
+                }
+                return null;
+              },
+            ),
+            SizedBox(height: height * 0.03),
+
+            // 🔹 Confirm Password
+            MyText(
+              text: "Re-Enter Password",
+              color: Colors.grey,
+              fontsize: 15,
+              fontWeight: FontWeight.w500,
+            ),
+            SizedBox(height: height * 0.01),
+            MyFormField(
+              controller: confirmPasswordController,
+              labelText: "Re-Password",
+              suffixIcon: const Icon(Icons.lock),
+              hintText: "Re-enter your password",
+              obscureText: true,
+              validator: (value) {
+                if (value == null || value.isEmpty) {
+                  return 'Please confirm your password';
+                }
+                if (value != passwordController.text) {
+                  return 'Passwords do not match';
+                }
+                return null;
+              },
+            ),
+            SizedBox(height: height * 0.03),
+
+            SizedBox(height: height * 0.055),
+
+            // 🔹 Sign Up Button
+            MyButton(
+              width: width * 0.9,
+              height: height * 0.07,
+              onTap: () {
+                if (_formKey.currentState!.validate()) {
+                  FocusScope.of(context).unfocus();
+
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('✅ Account created!')),
+                  );
+
+                  // TODO: Call signup API or navigate
+                }
+              },
+              child: Center(
+                child: MyText(
+                  text: "Sign Up",
+                  fontsize: 25,
+                  color: Colors.white,
+                ),
+              ),
+            ),
+            SizedBox(height: height * 0.08),
+          ],
+        ),
       ),
     );
   }
