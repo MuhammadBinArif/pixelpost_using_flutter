@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:pixelpost_using_flutter/widgets/login_or_signup_widgets/my_button.dart';
-import 'package:pixelpost_using_flutter/widgets/login_widgets/my_column_login.dart';
 import 'package:pixelpost_using_flutter/widgets/my_text.dart';
 import 'package:pixelpost_using_flutter/widgets/signup_widgets/my_column_signup.dart';
 
