@@ -3,9 +3,9 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:firebase_core/firebase_core.dart';
 
-import 'package:pixelpost_using_flutter/pages/login_page.dart'; // Your login screen
+import 'package:pixelpost_using_flutter/pages/auth/login_page.dart'; // Your login screen
 import 'package:pixelpost_using_flutter/pages/main_page.dart';
-import 'package:pixelpost_using_flutter/services/auth_gate.dart'; // Your current screen
+import 'package:pixelpost_using_flutter/services/auth/auth_gate.dart'; // Your current screen
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();

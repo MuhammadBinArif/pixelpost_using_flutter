@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
-import 'package:pixelpost_using_flutter/services/authentication_service.dart'; // Adjust path
+import 'package:pixelpost_using_flutter/services/auth/authentication_service.dart'; // Adjust path
 import 'package:pixelpost_using_flutter/widgets/login_or_signup_widgets/my_button.dart';
 import 'package:pixelpost_using_flutter/widgets/login_or_signup_widgets/my_form_field.dart';
-import 'package:pixelpost_using_flutter/widgets/my_bottom_sheet_handle.dart';
+import 'package:pixelpost_using_flutter/widgets/login_or_signup_widgets/my_bottom_sheet_handle.dart';
 import 'package:pixelpost_using_flutter/widgets/my_text.dart';
 
 class MyColumnSignup extends StatefulWidget {

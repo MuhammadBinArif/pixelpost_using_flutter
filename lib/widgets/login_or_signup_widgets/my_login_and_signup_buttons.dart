@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
-import 'package:pixelpost_using_flutter/pages/login_page.dart';
-import 'package:pixelpost_using_flutter/pages/signup_page.dart';
+import 'package:pixelpost_using_flutter/pages/auth/login_page.dart';
+import 'package:pixelpost_using_flutter/pages/auth/signup_page.dart';
 
 class MyLoginAndSignupButtons extends StatelessWidget {
   const MyLoginAndSignupButtons({super.key});

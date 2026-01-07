@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import 'package:pixelpost_using_flutter/pages/page1.dart';
+import 'package:pixelpost_using_flutter/pages/auth/page1.dart';
 import 'package:smooth_page_indicator/smooth_page_indicator.dart';
 
 class PageViewPage extends StatefulWidget {
