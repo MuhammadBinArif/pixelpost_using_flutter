@@ -28,6 +28,23 @@ class AuthenticationService {
     }
   }
 
+  Future<User> signInWithEmailAndPassword({
+    required String email,
+    required String password,
+  }) async {
+    try {
+      final userCredential = await _firebaseAuth.signInWithEmailAndPassword(
+        email: email.trim(),
+        password: password,
+      );
+      return userCredential.user!;
+    } on FirebaseAuthException catch (e) {
+      throw AuthException(_getFirebaseAuthErrorMessage(e));
+    } on Exception {
+      throw AuthException('An unexpected error occurred. Please try again.');
+    }
+  }
+
   Future<void> sendEmailVerification() async {
     final user = _firebaseAuth.currentUser;
     if (user == null) {

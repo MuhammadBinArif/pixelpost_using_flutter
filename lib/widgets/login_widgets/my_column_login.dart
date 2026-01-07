@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import 'package:firebase_auth/firebase_auth.dart';
+import 'package:pixelpost_using_flutter/services/authentication_service.dart'; // Adjust path
 import 'package:pixelpost_using_flutter/pages/main_page.dart';
 import 'package:pixelpost_using_flutter/widgets/login_or_signup_widgets/my_button.dart';
 import 'package:pixelpost_using_flutter/widgets/login_or_signup_widgets/my_form_field.dart';
@@ -19,9 +19,10 @@ class _MyColumnLoginState extends State<MyColumnLogin> {
   final TextEditingController emailController = TextEditingController();
   final TextEditingController passwordController = TextEditingController();
   final GlobalKey<FormState> _formKey = GlobalKey<FormState>();
-  bool _isLoading = false; // 👈 Track loading state
+  final AuthenticationService _authService =
+      AuthenticationService(); // 👈 Use service
+  bool _isLoading = false;
 
-  // Helper to show error snackbar
   void _showError(String message) {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
@@ -41,42 +42,88 @@ class _MyColumnLoginState extends State<MyColumnLogin> {
     setState(() => _isLoading = true);
 
     try {
-      await FirebaseAuth.instance.signInWithEmailAndPassword(
+      // Sign in with Firebase
+      await _authService.signInWithEmailAndPassword(
         email: email,
         password: password,
       );
 
-      // Navigate on success
-      if (!mounted) return; // 👈 Prevent navigation after widget disposal
-      Navigator.pushReplacement(
-        context,
-        MaterialPageRoute(builder: (_) => const MainPage()),
-      );
-    } on FirebaseAuthException catch (e) {
+      // Check email verification status
+      final isVerified = _authService.isEmailVerified;
+
       if (!mounted) return;
 
-      String message = 'Login failed. Please try again.';
-      switch (e.code) {
-        case 'user-not-found':
-          message = 'No account found with this email.';
-          break;
-        case 'wrong-password':
-          message = 'Incorrect password.';
-          break;
-        case 'invalid-email':
-          message = 'Invalid email format.';
-          break;
-        case 'user-disabled':
-          message = 'This account has been disabled.';
-          break;
-        case 'too-many-requests':
-          message = 'Too many attempts. Try again later.';
-          break;
+      if (isVerified) {
+        // ✅ Verified user → proceed to app
+        Navigator.pushReplacement(
+          context,
+          MaterialPageRoute(builder: (_) => const MainPage()),
+        );
+      } else {
+        // ❌ Unverified user → show verification screen
+        _showUnverifiedUserDialog(email);
       }
-      _showError(message);
+    } on AuthException catch (e) {
+      if (!mounted) return;
+      _showError(e.message);
     } catch (e) {
       if (!mounted) return;
       _showError('An unexpected error occurred. Please check your connection.');
+    } finally {
+      if (mounted) setState(() => _isLoading = false);
+    }
+  }
+
+  void _showUnverifiedUserDialog(String email) {
+    showDialog(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Email Not Verified'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text('Your email address is not verified.'),
+            const SizedBox(height: 10),
+            Text('We sent a verification link to:\n$email'),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () {
+              Navigator.pop(context); // Close dialog
+            },
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            onPressed: () async {
+              Navigator.pop(context); // Close dialog
+              await _resendVerificationEmail();
+            },
+            child: const Text('Resend Verification'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _resendVerificationEmail() async {
+    setState(() => _isLoading = true);
+    try {
+      await _authService.sendEmailVerification();
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Verification email resent!'),
+          backgroundColor: Colors.green,
+        ),
+      );
+    } on AuthException catch (e) {
+      if (!mounted) return;
+      _showError(e.message);
+    } catch (e) {
+      if (!mounted) return;
+      _showError('Failed to resend verification email.');
     } finally {
       if (mounted) setState(() => _isLoading = false);
     }
@@ -169,7 +216,7 @@ class _MyColumnLoginState extends State<MyColumnLogin> {
             MyButton(
               width: width * 0.9,
               height: height * 0.07,
-              onTap: _isLoading ? null : _login, // Disable during loading
+              onTap: _isLoading ? null : _login,
               child: Center(
                 child: _isLoading
                     ? const CircularProgressIndicator(color: Colors.white)
