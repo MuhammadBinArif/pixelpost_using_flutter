@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import 'package:pixelpost_using_flutter/widgets/explore_widgets/my_chip.dart';
+import 'package:pixelpost_using_flutter/widgets/explore/my_chip.dart';
 import 'package:pixelpost_using_flutter/widgets/my_popular_article.dart';
 import 'package:pixelpost_using_flutter/widgets/my_text.dart';
 

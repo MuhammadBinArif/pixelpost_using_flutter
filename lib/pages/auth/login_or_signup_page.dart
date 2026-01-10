@@ -38,7 +38,7 @@ class LoginOrSignupPage extends StatelessWidget {
                   color: Colors.grey,
                 ),
               ),
-              SizedBox(height: height * 0.05),
+              SizedBox(height: height * 0.02),
               MyLoginAndSignupButtons(),
             ],
           ),

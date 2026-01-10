@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import 'package:firebase_auth/firebase_auth.dart';
+import 'package:pixelpost_using_flutter/pages/main_page.dart';
 import 'package:pixelpost_using_flutter/services/auth/authentication_service.dart'; // Adjust path
 import 'package:pixelpost_using_flutter/widgets/login_or_signup_widgets/my_button.dart';
 import 'package:pixelpost_using_flutter/widgets/login_or_signup_widgets/my_form_field.dart';
@@ -99,7 +99,9 @@ class _MyColumnSignupState extends State<MyColumnSignup> {
 
       if (isVerified) {
         // Navigate to main app
-        Navigator.pushReplacementNamed(context, '/main'); // Adjust route
+        Navigator.of(context).pushReplacement(
+          MaterialPageRoute(builder: (context) => const MainPage()),
+        ); // Adjust route
       } else {
         _showError('Email not verified yet. Please check your inbox.');
       }
