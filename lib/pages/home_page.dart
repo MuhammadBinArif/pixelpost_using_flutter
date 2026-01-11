@@ -3,6 +3,7 @@ import 'package:pixelpost_using_flutter/pages/profile_page.dart';
 import 'package:pixelpost_using_flutter/widgets/home/home_row.dart';
 import 'package:pixelpost_using_flutter/widgets/login_or_signup_widgets/my_image.dart';
 import 'package:pixelpost_using_flutter/widgets/my_popular_article.dart';
+import 'package:pixelpost_using_flutter/widgets/my_posts_detail_page.dart';
 import 'package:pixelpost_using_flutter/widgets/my_text.dart';
 
 class HomePage extends StatelessWidget {
@@ -57,7 +58,14 @@ class HomePage extends StatelessWidget {
                   itemBuilder: (context, index) {
                     return Padding(
                       padding: EdgeInsets.only(bottom: height * 0.03),
-                      child: MyPopularArticle(),
+                      child: GestureDetector(
+                        onTap: () => Navigator.of(context).pushReplacement(
+                          MaterialPageRoute(
+                            builder: (context) => const MyPostsDetailPage(),
+                          ),
+                        ),
+                        child: MyPopularArticle(),
+                      ),
                     );
                   },
                 ),
