@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:pixelpost_using_flutter/pages/auth/author_or_reader_decision_page.dart';
+import 'package:pixelpost_using_flutter/pages/login_author_or_reader_page.dart';
 
 import 'package:pixelpost_using_flutter/widgets/login_or_signup_widgets/my_button.dart';
 import 'package:pixelpost_using_flutter/widgets/login_widgets/my_column_login.dart';
@@ -21,6 +23,9 @@ class LoginPage extends StatelessWidget {
         child: MyText(text: "Login", color: Colors.white),
       ),
       onTap: () {
+        Navigator.of(context).pushReplacement(
+          MaterialPageRoute(builder: (context) => AuthorOrReaderDecisionPage()),
+        );
         showModalBottomSheet(
           context: context,
 
@@ -36,7 +41,9 @@ class LoginPage extends StatelessWidget {
                 bottom: MediaQuery.of(context).viewInsets.bottom,
                 top: 12,
               ),
-              child: MyColumnLogin(),
+              child:
+                  // LoginAuthorOrReaderPage(),
+                  MyColumnLogin(),
             );
           },
         );
