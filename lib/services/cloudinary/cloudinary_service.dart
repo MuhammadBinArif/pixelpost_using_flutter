@@ -1,66 +1,102 @@
 import 'dart:io';
+import 'package:flutter/material.dart'; // For debugPrint
 import 'package:flutter_image_compress/flutter_image_compress.dart';
 import 'package:cloudinary_public/cloudinary_public.dart';
-import 'package:cloudinary_public/src/cloudinary_storage.dart';
+// import 'package:cloudinary_public/src/cloudinary_storage.dart'; // Keep this if you use it
 
 class CloudinaryService {
   // REPLACE THESE WITH YOUR CLOUDINARY CREDENTIALS
-  // You can find these in Cloudinary Dashboard -> Settings
-  static const String cloudName = 'dqvgt4mpm'; // e.g., 'dp5k3d2j'
-  static const String uploadPreset =
-      'pixelpost_preset'; // e.g., 'pixelpost_preset'
+  static const String cloudName = 'dqvgt4mpm';
+  static const String uploadPreset = 'pixelpost_preset';
+  static const String baseFolder = 'pixelpost_articles';
 
-  /// Compresses Image and Uploads to Cloudinary
+  /// Compresses and Uploads image to Cloudinary
   /// Returns: Image URL (String) or Null if failed
   static Future<String?> uploadArticleCover(File imageFile) async {
     try {
-      print('🟢 [Cloudinary] Starting Compression...');
+      debugPrint('🟢 [Cloudinary] Starting compression...');
 
-      // 1. Compress the Image
+      // 1. Compress Image
       final compressedFile = await _compressImage(imageFile);
-
-      // 2. Upload to Cloudinary
-      print('🟢 [Cloudinary] Uploading...');
-
-      final response = await CloudinaryPublic.upload(
-        file: compressedFile.path,
-        resourceType: CloudinaryResourceType.image,
-        cloudName:
-            'pixelpost_articles/${DateTime.now().millisecondsSinceEpoch}',
-        uploadPreset: uploadPreset, // Uses the preset we created
-      );
-
-      if (response.isSuccessful) {
-        print('🟢 [Cloudinary] Success! URL: ${response.secureUrl}');
-        return response.secureUrl;
-      } else {
-        print('🔴 [Cloudinary] Upload Failed: ${response.error}');
+      if (compressedFile == null) {
+        debugPrint('🔴 [Cloudinary] Compression failed.');
         return null;
       }
+
+      // 2. Configure Cloudinary
+      final cloudinary = CloudinaryPublic(
+        cloudName,
+        uploadPreset,
+        cache: false,
+      );
+
+      // 3. Prepare Public ID
+      final timestamp = DateTime.now().millisecondsSinceEpoch;
+      final fileName = '$timestamp.jpg';
+      final publicId = '$baseFolder/$fileName';
+
+      debugPrint('🟢 [Cloudinary] Uploading to: $publicId');
+
+      // 4. Upload
+      final response = await cloudinary.uploadFile(
+        CloudinaryFile.fromFile(
+          compressedFile!.path, // Pass the String path
+          resourceType: CloudinaryResourceType.Image,
+          publicId: publicId,
+          folder: baseFolder,
+        ),
+      );
+
+      // 5. Universal Success Check
+      // Instead of checking 'statusCode', we just check if we got a URL.
+      // This works regardless of library version.
+      if (response.secureUrl != null && response.secureUrl!.isNotEmpty) {
+        debugPrint('🟢 [Cloudinary] Success! URL: ${response.secureUrl}');
+        return response.secureUrl;
+      } else {
+        debugPrint('🔴 [Cloudinary] Upload Failed. URL is null.');
+        return null;
+      }
+    } on CloudinaryException catch (e) {
+      debugPrint('🔴 [Cloudinary] API Error: ${e.message}');
+      return null;
     } catch (e) {
-      print('🔴 [Cloudinary] Exception: $e');
+      debugPrint('🔴 [Cloudinary] Unexpected Exception: $e');
       return null;
     }
   }
 
   /// Helper to compress image
-  static Future<File> _compressImage(File file) async {
-    final inputImage = XFile.fromData(
-      await file.readAsBytes(),
-      name: file.path.split('/').last,
-    );
+  static Future<File?> _compressImage(File file) async {
+    try {
+      final cacheDir = await getTemporaryDirectory();
+      final fileName = '${DateTime.now().millisecondsSinceEpoch}.jpg';
+      final outputPath = '${cacheDir.path}/$fileName';
 
-    final compressor = FlutterImageCompress();
+      // compressAndGetFile returns String? path
+      final compressedPath = await FlutterImageCompress.compressAndGetFile(
+        file.absolute.path,
+        outputPath,
+        quality: 85,
+        minHeight: 1080,
+        minWidth: 1080,
+        format: CompressFormat.jpeg,
+      );
 
-    // Compress to JPEG, Quality 80%, Max Width 1080p (Good balance for web)
-    final compressedImage = await compressor.compressWithFile(
-      inputImage.path,
-      quality: 80,
-      minHeight: 1080,
-      minWidth: 1080,
-      format: CompressFormat.jpeg,
-    );
+      if (compressedPath == null) {
+        debugPrint('🔴 [Compression] Returned null - file may be too small');
+        return file;
+      }
 
-    return File(compressedImage!.path);
+      return File(compressedPath! as String);
+    } catch (e) {
+      debugPrint('🔴 [Compression Exception]: $e');
+      return null;
+    }
+  }
+
+  // Helper to get temp directory
+  static Future<Directory> getTemporaryDirectory() async {
+    return Directory.systemTemp.createTemp('cloudinary_upload_');
   }
 }
