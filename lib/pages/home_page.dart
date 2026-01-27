@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:pixelpost_using_flutter/pages/author/write_article_page.dart';
 import 'package:pixelpost_using_flutter/pages/profile_page.dart';
 import 'package:pixelpost_using_flutter/widgets/home/home_row.dart';
 import 'package:pixelpost_using_flutter/widgets/login_or_signup_widgets/my_image.dart';
@@ -76,7 +77,7 @@ class HomePage extends StatelessWidget {
         floatingActionButton: FloatingActionButton(
           onPressed: () {
             Navigator.of(context).pushReplacement(
-              MaterialPageRoute(builder: (context) => const ProfilePage()),
+              MaterialPageRoute(builder: (context) => const WriteArticlePage()),
             );
           },
           child: const Icon(

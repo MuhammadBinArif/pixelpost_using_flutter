@@ -6,6 +6,7 @@ class MyFormField extends StatelessWidget {
   final Widget? suffixIcon;
   final String? hintText;
   final bool obscureText;
+  final int? maxLines;
   final String? Function(String?)? validator;
   const MyFormField({
     super.key,
@@ -15,6 +16,7 @@ class MyFormField extends StatelessWidget {
     this.hintText,
     this.obscureText = false,
     this.validator,
+    this.maxLines,
   });
 
   @override
@@ -23,6 +25,7 @@ class MyFormField extends StatelessWidget {
       validator: validator,
       controller: controller,
       obscureText: obscureText,
+      maxLines: obscureText ? 1 : maxLines,
       decoration: InputDecoration(
         border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
         labelText: labelText,

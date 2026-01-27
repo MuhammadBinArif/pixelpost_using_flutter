@@ -2,7 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:pixelpost_using_flutter/widgets/my_text.dart';
 
 class MyRowForgotPassword extends StatelessWidget {
-  const MyRowForgotPassword({super.key});
+  const MyRowForgotPassword({
+    super.key,
+    required Future<void> Function() onResend,
+  });
 
   @override
   Widget build(BuildContext context) {

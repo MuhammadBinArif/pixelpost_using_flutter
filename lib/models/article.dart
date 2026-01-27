@@ -1,4 +1,5 @@
 // Article Model
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:pixelpost_using_flutter/models/user.dart';
 
 class Article {
@@ -23,9 +24,9 @@ class Article {
   final int readTimeMinutes;
   final bool isFeatured;
   final bool allowComments;
-  final bool isUnlisted; // Only accessible via direct link
-  final String? excerpt; // Short preview text
-  final List<String> likedByUserIds; // For tracking who liked
+  final bool isUnlisted;
+  final String? excerpt;
+  final List<String> likedByUserIds;
 
   Article({
     required this.id,
@@ -65,9 +66,13 @@ class Article {
       'coverImage': coverImage,
       'category': category,
       'tags': tags,
-      'uploadedTime': uploadedTime.toIso8601String(),
-      'lastEditedTime': lastEditedTime?.toIso8601String(),
-      'scheduledPublishTime': scheduledPublishTime?.toIso8601String(),
+      'uploadedTime': Timestamp.fromDate(uploadedTime),
+      'lastEditedTime': lastEditedTime != null
+          ? Timestamp.fromDate(lastEditedTime!)
+          : null,
+      'scheduledPublishTime': scheduledPublishTime != null
+          ? Timestamp.fromDate(scheduledPublishTime!)
+          : null,
       'status': status.name,
       'viewCount': viewCount,
       'likeCount': likeCount,
@@ -94,13 +99,11 @@ class Article {
       coverImage: map['coverImage'],
       category: map['category'] ?? '',
       tags: List<String>.from(map['tags'] ?? []),
-      uploadedTime: DateTime.parse(map['uploadedTime']),
-      lastEditedTime: map['lastEditedTime'] != null
-          ? DateTime.parse(map['lastEditedTime'])
-          : null,
-      scheduledPublishTime: map['scheduledPublishTime'] != null
-          ? DateTime.parse(map['scheduledPublishTime'])
-          : null,
+      uploadedTime:
+          (map['uploadedTime'] as Timestamp?)?.toDate() ?? DateTime.now(),
+      lastEditedTime: (map['lastEditedTime'] as Timestamp?)?.toDate(),
+      scheduledPublishTime: (map['scheduledPublishTime'] as Timestamp?)
+          ?.toDate(),
       status: ArticleStatus.values.firstWhere(
         (e) => e.name == map['status'],
         orElse: () => ArticleStatus.published,
@@ -117,6 +120,11 @@ class Article {
       excerpt: map['excerpt'],
       likedByUserIds: List<String>.from(map['likedByUserIds'] ?? []),
     );
+  }
+
+  factory Article.fromFirestore(DocumentSnapshot doc) {
+    final data = doc.data() as Map<String, dynamic>;
+    return Article.fromMap(data);
   }
 
   String getTimeAgo() {

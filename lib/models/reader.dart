@@ -1,14 +1,14 @@
-// Reader Model
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:pixelpost_using_flutter/models/user.dart';
 
 class Reader extends User {
   final List<String> favouriteArticleIds;
   final List<String> readArticleIds;
   final List<String> followingAuthorIds;
-  final Map<String, DateTime> readingHistory; // articleId: lastReadTime
+  final Map<String, DateTime> readingHistory;
   final List<String> bookmarkedArticleIds;
   final List<String> likedArticleIds;
-  final Map<String, double> readingProgress; // articleId: percentage
+  final Map<String, double> readingProgress;
   final List<String> preferredCategories;
 
   Reader({
@@ -34,14 +34,14 @@ class Reader extends User {
       'name': name,
       'email': email,
       'profileImage': profileImage,
-      'joinedDate': joinedDate.toIso8601String(),
+      'joinedDate': Timestamp.fromDate(joinedDate),
       'role': role.name,
       'isActive': isActive,
       'favouriteArticleIds': favouriteArticleIds,
       'readArticleIds': readArticleIds,
       'followingAuthorIds': followingAuthorIds,
       'readingHistory': readingHistory.map(
-        (key, value) => MapEntry(key, value.toIso8601String()),
+        (key, value) => MapEntry(key, Timestamp.fromDate(value)),
       ),
       'bookmarkedArticleIds': bookmarkedArticleIds,
       'likedArticleIds': likedArticleIds,
@@ -56,14 +56,14 @@ class Reader extends User {
       name: map['name'] ?? '',
       email: map['email'] ?? '',
       profileImage: map['profileImage'],
-      joinedDate: DateTime.parse(map['joinedDate']),
+      joinedDate: (map['joinedDate'] as Timestamp?)?.toDate() ?? DateTime.now(),
       isActive: map['isActive'] ?? true,
       favouriteArticleIds: List<String>.from(map['favouriteArticleIds'] ?? []),
       readArticleIds: List<String>.from(map['readArticleIds'] ?? []),
       followingAuthorIds: List<String>.from(map['followingAuthorIds'] ?? []),
       readingHistory:
           (map['readingHistory'] as Map<String, dynamic>?)?.map(
-            (key, value) => MapEntry(key, DateTime.parse(value)),
+            (key, value) => MapEntry(key, (value as Timestamp).toDate()),
           ) ??
           {},
       bookmarkedArticleIds: List<String>.from(
@@ -77,6 +77,11 @@ class Reader extends User {
           {},
       preferredCategories: List<String>.from(map['preferredCategories'] ?? []),
     );
+  }
+
+  factory Reader.fromFirestore(DocumentSnapshot doc) {
+    final data = doc.data() as Map<String, dynamic>;
+    return Reader.fromMap(data);
   }
 
   Reader copyWith({

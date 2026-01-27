@@ -1,7 +1,7 @@
-// email_verification_screen.dart
 import 'package:flutter/material.dart';
-import 'package:firebase_auth/firebase_auth.dart';
-import 'package:pixelpost_using_flutter/services/auth/authentication_service.dart';
+import 'package:provider/provider.dart';
+import 'package:pixelpost_using_flutter/providers/auth_provider.dart';
+import 'package:pixelpost_using_flutter/pages/main_page.dart';
 
 class EmailVerificationPage extends StatefulWidget {
   const EmailVerificationPage({super.key});
@@ -11,120 +11,122 @@ class EmailVerificationPage extends StatefulWidget {
 }
 
 class _EmailVerificationPageState extends State<EmailVerificationPage> {
-  final AuthenticationService _authService = AuthenticationService();
-  bool _isLoading = false;
+  bool _isChecking = false;
+  // CRITICAL FIX: Add a flag to prevent infinite navigation loops
+  bool _hasNavigated = false;
 
-  Future<void> _checkVerification() async {
-    setState(() => _isLoading = true);
+  @override
+  void initState() {
+    super.initState();
+    // Removed the empty _checkVerificationStatus() call
+    // The Consumer<AuthProvider> below listens for changes automatically
+  }
+
+  Future<void> _reloadAndCheck() async {
+    setState(() => _isChecking = true);
+
     try {
-      // Reload user to get latest verification status
-      final user = FirebaseAuth.instance.currentUser;
-      if (user != null) {
-        await user.reload();
-        if (user.emailVerified) {
-          // Verified → go to main app
-          if (!mounted) return;
-          Navigator.pushReplacementNamed(context, '/main');
-          return;
-        }
+      // Trigger a reload in the provider/service
+      final authProvider = Provider.of<AuthProvider>(context, listen: false);
+      await authProvider.checkAuthStatus(); // This forces a refresh
+    } catch (e) {
+      // Optional: Show error SnackBar
+      print('Error checking status: $e');
+    } finally {
+      if (mounted) {
+        setState(() => _isChecking = false);
       }
-      if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('Email not verified yet.')));
-    } catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Failed to check verification.')),
-      );
-    } finally {
-      if (mounted) setState(() => _isLoading = false);
     }
-  }
-
-  Future<void> _resendEmail() async {
-    setState(() => _isLoading = true);
-    try {
-      await _authService.sendEmailVerification();
-      if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('Verification email sent!')));
-    } catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(e.toString())));
-    } finally {
-      if (mounted) setState(() => _isLoading = false);
-    }
-  }
-
-  Future<void> _signOut() async {
-    await _authService.signOut();
-    // AuthGate will automatically show LoginPage
   }
 
   @override
   Widget build(BuildContext context) {
-    final user = FirebaseAuth.instance.currentUser;
-    final email = user?.email ?? 'your email';
-
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('Verify Email'),
-        backgroundColor: Colors.white,
-        foregroundColor: Colors.black,
-      ),
-      body: Padding(
-        padding: const EdgeInsets.all(20.0),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            const Icon(Icons.email, size: 80, color: Colors.blue),
-            const SizedBox(height: 20),
-            Text(
-              'We sent a verification link to:',
-              textAlign: TextAlign.center,
-              style: const TextStyle(fontSize: 18),
-            ),
-            const SizedBox(height: 10),
-            Text(
-              email,
-              textAlign: TextAlign.center,
-              style: const TextStyle(
-                fontSize: 16,
-                fontWeight: FontWeight.bold,
-                color: Colors.blue,
+      body: SafeArea(
+        child: Consumer<AuthProvider>(
+          builder: (context, authProvider, child) {
+            // LOGIC FIX: Only navigate if authenticated AND we haven't navigated yet
+            if (authProvider.isAuthenticated &&
+                authProvider.currentUser != null &&
+                !_hasNavigated) {
+              // Set flag to true immediately to prevent loop
+              _hasNavigated = true;
+
+              // Use addPostFrameCallback to avoid build-time navigation errors
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                if (mounted) {
+                  Navigator.of(context).pushReplacement(
+                    MaterialPageRoute(builder: (context) => const MainPage()),
+                  );
+                }
+              });
+            }
+
+            return Padding(
+              padding: const EdgeInsets.all(24.0),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  const Icon(
+                    Icons.mark_email_read,
+                    size: 100,
+                    color: Colors.blue,
+                  ),
+                  const SizedBox(height: 30),
+                  const Text(
+                    "Verify your Email",
+                    style: TextStyle(fontSize: 24, fontWeight: FontWeight.bold),
+                  ),
+                  const SizedBox(height: 20),
+                  const Text(
+                    "We have sent a verification link to your email. Please check your inbox and click the link to continue.",
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: Colors.grey),
+                  ),
+                  const SizedBox(height: 40),
+
+                  if (_isChecking)
+                    const CircularProgressIndicator()
+                  else
+                    ElevatedButton(
+                      onPressed: _reloadAndCheck,
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: const Color.fromARGB(
+                          255,
+                          100,
+                          125,
+                          255,
+                        ),
+                        minimumSize: const Size(double.infinity, 50),
+                      ),
+                      child: const Text("I have verified my email"),
+                    ),
+
+                  const SizedBox(height: 20),
+
+                  TextButton(
+                    onPressed: () async {
+                      try {
+                        final authProvider = Provider.of<AuthProvider>(
+                          context,
+                          listen: false,
+                        );
+                        await authProvider.logout();
+                        // Go back. Since AuthGate is the root, popping this page
+                        // will cause AuthGate to show the Login screen.
+                        if (mounted) {
+                          Navigator.of(context).pop();
+                        }
+                      } catch (e) {
+                        // Handle error
+                      }
+                    },
+                    child: const Text("Cancel / Go Back"),
+                  ),
+                ],
               ),
-            ),
-            const SizedBox(height: 40),
-            SizedBox(
-              width: double.infinity,
-              child: ElevatedButton(
-                onPressed: _isLoading ? null : _checkVerification,
-                child: _isLoading
-                    ? const CircularProgressIndicator(color: Colors.white)
-                    : const Text('Check Verification'),
-              ),
-            ),
-            const SizedBox(height: 15),
-            SizedBox(
-              width: double.infinity,
-              child: OutlinedButton(
-                onPressed: _isLoading ? null : _resendEmail,
-                child: const Text('Resend Verification Email'),
-              ),
-            ),
-            const SizedBox(height: 15),
-            TextButton(
-              onPressed: _signOut,
-              child: const Text(
-                'Sign Out',
-                style: TextStyle(color: Colors.red),
-              ),
-            ),
-          ],
+            );
+          },
         ),
       ),
     );

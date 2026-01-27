@@ -1,4 +1,5 @@
 // Author Model
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:pixelpost_using_flutter/models/user.dart';
 
 class Author extends User {
@@ -9,7 +10,7 @@ class Author extends User {
   final bool isVerified;
   final int totalViews;
   final int totalLikes;
-  final String? socialLinks; // JSON string of social media links
+  final String? socialLinks;
 
   Author({
     required super.id,
@@ -34,7 +35,7 @@ class Author extends User {
       'name': name,
       'email': email,
       'profileImage': profileImage,
-      'joinedDate': joinedDate.toIso8601String(),
+      'joinedDate': Timestamp.fromDate(joinedDate),
       'role': role.name,
       'isActive': isActive,
       'bio': bio,
@@ -54,7 +55,7 @@ class Author extends User {
       name: map['name'] ?? '',
       email: map['email'] ?? '',
       profileImage: map['profileImage'],
-      joinedDate: DateTime.parse(map['joinedDate']),
+      joinedDate: (map['joinedDate'] as Timestamp?)?.toDate() ?? DateTime.now(),
       isActive: map['isActive'] ?? true,
       bio: map['bio'],
       articleIds: List<String>.from(map['articleIds'] ?? []),
@@ -67,7 +68,11 @@ class Author extends User {
     );
   }
 
-  // Copy with method for updates
+  factory Author.fromFirestore(DocumentSnapshot doc) {
+    final data = doc.data() as Map<String, dynamic>;
+    return Author.fromMap(data);
+  }
+
   Author copyWith({
     String? name,
     String? email,
