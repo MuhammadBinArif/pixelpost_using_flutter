@@ -1,17 +1,15 @@
-import 'dart:io'; // For File handling
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
-import 'package:image_picker/image_picker.dart';
-// REMOVE Firebase Storage import
-// import 'package:firebase_storage/firebase_storage.dart';
-
 import 'package:pixelpost_using_flutter/models/article.dart';
 import 'package:pixelpost_using_flutter/models/user.dart';
 import 'package:pixelpost_using_flutter/services/cloudinary/cloudinary_service.dart';
 import 'package:pixelpost_using_flutter/widgets/my_text.dart';
 import 'package:pixelpost_using_flutter/widgets/login_or_signup_widgets/my_form_field.dart';
 import 'package:pixelpost_using_flutter/widgets/login_or_signup_widgets/my_button.dart';
+// Import the ImagePickerScreen
+import 'package:pixelpost_using_flutter/pages/author/image_picker_screen.dart';
 
 class WriteArticlePage extends StatefulWidget {
   const WriteArticlePage({super.key});
@@ -31,11 +29,12 @@ class _WriteArticlePageState extends State<WriteArticlePage> {
   // State
   String _selectedCategory = 'Technology';
   String? _coverImageURL;
-  bool _isUploadingImage = false;
   bool _isLoading = false;
 
   final List<String> _categories = [
     'Technology',
+    'Coding',
+    'Travel',
     'Lifestyle',
     'Education',
     'Entertainment',
@@ -50,46 +49,19 @@ class _WriteArticlePageState extends State<WriteArticlePage> {
     super.dispose();
   }
 
-  // --- Helper: Pick & Compress Image ---
-  Future<void> _pickImage() async {
-    final picker = ImagePicker();
-    final XFile? image = await picker.pickImage(source: ImageSource.gallery);
-
-    if (image != null) {
-      setState(() => _isUploadingImage = true);
-
-      try {
-        // 1. Convert to File
-        final imageFile = File(image!.path);
-
-        // 2. Call Cloudinary Service (Compresses + Uploads)
-        final url = await CloudinaryService.uploadArticleCover(imageFile);
-
-        // 3. Update UI
-        if (url != null && mounted) {
-          setState(() {
-            _coverImageURL = url;
-            _isUploadingImage = false;
-          });
-        } else {
-          if (mounted) setState(() => _isUploadingImage = false);
-        }
-      } catch (e) {
-        if (mounted) {
-          setState(() => _isUploadingImage = false);
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text('Failed to upload image: $e'),
-              backgroundColor: Colors.red,
-            ),
-          );
-        }
-      }
-    }
-  }
-
-  // --- Helper: Create Article ---
+  // --- Submit Article ---
   Future<void> _submitArticle({required bool isPublished}) async {
+    // Check if image is uploaded
+    if (_coverImageURL == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Please select a cover image'),
+          backgroundColor: Colors.red,
+        ),
+      );
+      return;
+    }
+
     if (!_formKey.currentState!.validate()) return;
 
     setState(() => _isLoading = true);
@@ -98,35 +70,34 @@ class _WriteArticlePageState extends State<WriteArticlePage> {
       final user = FirebaseAuth.instance.currentUser;
       if (user == null) throw Exception("Not logged in");
 
-      // Create Article Object
-      // Note: authorName and authorProfileImage should ideally come from Provider/UserModel
-      // Using hardcoded strings for demo
       final newArticle = Article(
         id: '',
         title: titleController.text,
         content: contentController.text,
         authorId: user.uid,
-        authorName: 'Current User Name',
-        authorProfileImage: 'https://...',
-        coverImage: _coverImageURL, // This is now the Cloudinary URL
+        authorName: 'Current User Name', // TODO: Get from user profile
+        authorProfileImage: 'https://...', // TODO: Get from user profile
+        coverImage: _coverImageURL, // Cloudinary URL from ImagePickerScreen
         category: _selectedCategory,
-        tags: tagController.text.split(',').map((e) => e.trim()).toList(),
+        tags: tagController.text
+            .split(',')
+            .map((e) => e.trim())
+            .where((e) => e.isNotEmpty)
+            .toList(),
         uploadedTime: DateTime.now(),
         status: isPublished ? ArticleStatus.published : ArticleStatus.draft,
         viewCount: 0,
         likeCount: 0,
       );
 
-      // Save ONLY Textual Data to Firestore
-      // Firestore handles the ID generation
       final docRef = await FirebaseFirestore.instance
           .collection('articles')
           .add(newArticle.toMap());
 
-      print('✅ Article saved to Firestore with ID: ${docRef.id}');
+      print('✅ Article saved with ID: ${docRef.id}');
 
       if (mounted) {
-        Navigator.pop(context); // Go back
+        Navigator.pop(context);
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(isPublished ? "Article Published!" : "Draft Saved"),
@@ -178,47 +149,48 @@ class _WriteArticlePageState extends State<WriteArticlePage> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              // 1. Cover Image
-              GestureDetector(
-                onTap: _pickImage,
-                child: Container(
-                  width: double.infinity,
-                  height: 200,
-                  decoration: BoxDecoration(
-                    color: Colors.grey.shade100,
-                    borderRadius: BorderRadius.circular(16),
-                    image: _coverImageURL != null
-                        ? DecorationImage(
-                            image: NetworkImage(_coverImageURL!),
-                            fit: BoxFit.cover,
-                          )
-                        : null,
-                  ),
-                  child: _isUploadingImage
-                      ? Center(
-                          child: CircularProgressIndicator(color: primaryColor),
-                        )
-                      : _coverImageURL == null
-                      ? const Center(
-                          child: Column(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              Icon(
-                                Icons.add_a_photo_outlined,
-                                size: 50,
-                                color: Colors.grey,
-                              ),
-                              SizedBox(height: 10),
-                              MyText(
-                                text: "Add Cover Image",
-                                color: Colors.grey,
-                              ),
-                            ],
-                          ),
-                        )
-                      : const SizedBox.shrink(),
+              // 1. Cover Image with ImagePickerScreen
+              MyText(
+                text: "Cover Image",
+                fontsize: 16,
+                fontWeight: FontWeight.bold,
+              ),
+              const SizedBox(height: 10),
+
+              // REPLACE THE OLD CONTAINER WITH THIS:
+              Center(
+                child: ImagePickerScreen(
+                  autoUpload: true, // Automatically uploads to Cloudinary
+                  onImageUploaded: (String? url) {
+                    setState(() {
+                      _coverImageURL = url;
+                    });
+                    if (url != null) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text('Image uploaded successfully!'),
+                          backgroundColor: Colors.green,
+                          duration: Duration(seconds: 2),
+                        ),
+                      );
+                    }
+                  },
+                  onImageSelected: (File? file) {
+                    print("Image selected: ${file?.path}");
+                  },
                 ),
               ),
+
+              // Show error if no image selected (optional visual indicator)
+              if (_coverImageURL == null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 8.0),
+                  child: Text(
+                    "Please select a cover image",
+                    style: TextStyle(color: Colors.red.shade300, fontSize: 12),
+                  ),
+                ),
+
               const SizedBox(height: 30),
 
               // 2. Title
@@ -318,6 +290,7 @@ class _WriteArticlePageState extends State<WriteArticlePage> {
                         ),
                 ),
               ),
+              SizedBox(height: height * 0.1), // Extra space for keyboard
             ],
           ),
         ),

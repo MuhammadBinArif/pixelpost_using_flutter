@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:pixelpost_using_flutter/pages/author/write_article_page.dart';
-import 'package:pixelpost_using_flutter/pages/profile_page.dart';
 import 'package:pixelpost_using_flutter/widgets/home/home_row.dart';
 import 'package:pixelpost_using_flutter/widgets/login_or_signup_widgets/my_image.dart';
 import 'package:pixelpost_using_flutter/widgets/my_popular_article.dart';
