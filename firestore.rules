@@ -20,12 +20,17 @@ service cloud.firestore {
       allow write: if request.auth != null && request.auth.uid == readerId;
     }
     
-    // Articles - anyone can read, only author can write
+    // Articles - FIXED VERSION
     match /articles/{articleId} {
       allow read: if true;
-      allow create: if request.auth != null;
+      
+      // Create: Ensure user sets themselves as author
+      allow create: if request.auth != null 
+        && request.resource.data.authorId == request.auth.uid;
+      
+      // Update/Delete: Only original author
       allow update, delete: if request.auth != null 
-        && request.auth.uid == resource.data.authorId;
+        && resource.data.authorId == request.auth.uid;
     }
     
     // Comments
@@ -33,7 +38,7 @@ service cloud.firestore {
       allow read: if true;
       allow create: if request.auth != null;
       allow update, delete: if request.auth != null 
-        && request.auth.uid == resource.data.userId;
+        && resource.data.userId == request.auth.uid;
     }
   }
 }

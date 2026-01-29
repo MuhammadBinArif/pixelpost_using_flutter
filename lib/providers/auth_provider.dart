@@ -23,11 +23,10 @@ class AuthProvider extends ChangeNotifier {
   bool get isAuthor => _userRole == UserModels.UserRole.author;
   bool get isReader => _userRole == UserModels.UserRole.reader;
 
-  // Login method
+  /// Login with email/password
   Future<bool> login(String email, String password) async {
-    _isLoading = true;
+    _setLoading(true);
     _errorMessage = null;
-    notifyListeners();
 
     try {
       final user = await _authService.signInWithEmailAndPassword(
@@ -35,47 +34,45 @@ class AuthProvider extends ChangeNotifier {
         password: password,
       );
 
-      // FIXED: Removed user.uid argument
+      // Check verification status
       final isVerified = await _authService.isUserVerified();
-
       if (!isVerified) {
         throw AuthService.AuthException(
           'Please verify your email before logging in.',
         );
       }
 
-      // Get user role and data
+      // Load user data with null safety
       final role = await _authService.getUserRole(user.uid);
       final userData = await _authService.getUserData(user.uid);
 
-      if (userData != null && role != null) {
-        _currentUser = role == AuthService.UserRole.author
-            ? Author.fromMap(userData)
-            : Reader.fromMap(userData);
-        _userRole = _convertUserRole(role);
+      if (userData == null || role == null) {
+        throw AuthService.AuthException('User data not found');
       }
 
-      _isLoading = false;
-      notifyListeners();
+      // CRITICAL FIX: Pass documentId to fromMap
+      _currentUser = role == AuthService.UserRole.author
+          ? Author.fromMap(userData, documentId: user.uid)
+          : Reader.fromMap(userData, documentId: user.uid);
+
+      _userRole = _convertUserRole(role);
+      _setLoading(false);
       return true;
     } catch (e) {
-      _errorMessage = e is AuthService.AuthException ? e.message : e.toString();
-      _isLoading = false;
-      notifyListeners();
+      _handleError(e);
       return false;
     }
   }
 
-  // Register method
+  /// Register new user
   Future<bool> register({
     required String name,
     required String email,
     required String password,
     required UserModels.UserRole role,
   }) async {
-    _isLoading = true;
+    _setLoading(true);
     _errorMessage = null;
-    notifyListeners();
 
     try {
       final serviceRole = _convertToServiceRole(role);
@@ -91,183 +88,207 @@ class AuthProvider extends ChangeNotifier {
       );
 
       await _authService.sendEmailVerification();
-
-      // We do NOT set _currentUser here.
-      // The 'listenToAuthState' will handle the login once verified.
-
-      _isLoading = false;
-      notifyListeners();
+      _setLoading(false);
       return true;
     } on AuthService.AuthException catch (e) {
-      _errorMessage = e.message;
-      _isLoading = false;
-      notifyListeners();
+      _handleError(e);
       return false;
     } catch (e) {
-      _errorMessage = e.toString();
-      _isLoading = false;
-      notifyListeners();
+      _handleError(e);
       return false;
     }
   }
 
-  // Listen to auth state changes
+  /// Listen to auth state changes
   void listenToAuthState() {
-    _authService.authStateChanges
-        .listen((user) async {
-          if (user != null) {
-            // Reload user to ensure we have the latest verification token from Firebase
-            await user.reload();
+    _authService.authStateChanges.listen(
+      (user) async {
+        if (user == null) {
+          _clearUser();
+          return;
+        }
 
-            // FIXED: Removed user.uid argument
-            final isVerified = await _authService.isUserVerified();
+        try {
+          await user.reload();
+          final isVerified = await _authService.isUserVerified();
 
-            if (isVerified) {
-              final role = await _authService.getUserRole(user.uid);
-              final userData = await _authService.getUserData(user.uid);
-
-              if (userData != null && role != null) {
-                _currentUser = role == AuthService.UserRole.author
-                    ? Author.fromMap(userData)
-                    : Reader.fromMap(userData);
-                _userRole = _convertUserRole(role);
-              }
-            } else {
-              // User exists but is not verified
-              _currentUser = null;
-              _userRole = null;
-            }
-          } else {
-            _currentUser = null;
-            _userRole = null;
+          if (!isVerified) {
+            _clearUser();
+            return;
           }
+
+          final role = await _authService.getUserRole(user.uid);
+          final userData = await _authService.getUserData(user.uid);
+
+          if (userData == null || role == null) {
+            _clearUser();
+            return;
+          }
+
+          // CRITICAL FIX: Pass documentId
+          _currentUser = role == AuthService.UserRole.author
+              ? Author.fromMap(userData, documentId: user.uid)
+              : Reader.fromMap(userData, documentId: user.uid);
+
+          _userRole = _convertUserRole(role);
           notifyListeners();
-        })
-        .onError((error) {
-          _errorMessage = error.toString();
-          _currentUser = null;
-          _userRole = null;
-          notifyListeners();
-        });
+        } catch (e) {
+          _handleError(e);
+        }
+      },
+      onError: (error) {
+        _handleError(error);
+      },
+    );
   }
 
-  // Check if user session exists (on app start) - REQUIRED METHOD
+  /// Check auth status on app start
   Future<void> checkAuthStatus() async {
-    _isLoading = true;
-    notifyListeners();
+    _setLoading(true);
 
     try {
       final currentUser = _authService.currentUser;
 
-      if (currentUser != null) {
-        // Reload to get latest verification status
-        await currentUser.reload();
-
-        // FIXED: Removed currentUser.uid argument
-        final isVerified = await _authService.isUserVerified();
-
-        if (!isVerified) {
-          _currentUser = null;
-          _userRole = null;
-        } else {
-          final role = await _authService.getUserRole(currentUser.uid);
-          final userData = await _authService.getUserData(currentUser.uid);
-
-          if (userData != null && role != null) {
-            if (role == AuthService.UserRole.author) {
-              _currentUser = Author.fromMap(userData);
-            } else {
-              _currentUser = Reader.fromMap(userData);
-            }
-            _userRole = _convertUserRole(role);
-          }
-        }
-      } else {
-        _currentUser = null;
-        _userRole = null;
+      if (currentUser == null) {
+        _clearUser();
+        return;
       }
+
+      await currentUser.reload();
+      final isVerified = await _authService.isUserVerified();
+
+      if (!isVerified) {
+        _clearUser();
+        return;
+      }
+
+      final role = await _authService.getUserRole(currentUser.uid);
+      final userData = await _authService.getUserData(currentUser.uid);
+
+      if (userData == null || role == null) {
+        _clearUser();
+        return;
+      }
+
+      // CRITICAL FIX: Pass documentId
+      if (role == AuthService.UserRole.author) {
+        _currentUser = Author.fromMap(userData, documentId: currentUser.uid);
+      } else {
+        _currentUser = Reader.fromMap(userData, documentId: currentUser.uid);
+      }
+
+      _userRole = _convertUserRole(role);
     } catch (e) {
       _errorMessage = e is AuthService.AuthException ? e.message : e.toString();
-      _currentUser = null;
-      _userRole = null;
+      _clearUser();
     } finally {
-      _isLoading = false;
-      notifyListeners();
+      _setLoading(false);
     }
   }
 
-  // Logout method - REQUIRED METHOD
+  /// Logout user
   Future<void> logout() async {
     try {
       await _authService.signOut();
-      _currentUser = null;
-      _userRole = null;
-      _errorMessage = null;
-      notifyListeners();
+      _clearUser();
     } catch (e) {
       _errorMessage = e is AuthService.AuthException ? e.message : e.toString();
       notifyListeners();
     }
   }
 
-  // Update user profile - REQUIRED METHOD
+  /// Update user profile
   Future<void> updateProfile({String? name, String? profileImage}) async {
     if (_currentUser == null) return;
 
+    _setLoading(true);
+
     try {
-      // Update in Firebase Auth if name changed
+      // Update Auth display name
       if (name != null) {
         await _authService.currentUser?.updateDisplayName(name);
       }
 
-      // Update in Firestore using public accessor
+      // Prepare updates
       final updates = <String, dynamic>{};
       if (name != null) updates['name'] = name;
       if (profileImage != null) updates['profileImage'] = profileImage;
 
-      if (updates.isNotEmpty) {
-        await _authService.firestore
-            .collection('users')
-            .doc(_currentUser!.id)
-            .update(updates);
-
-        // Update in role-specific collection
-        if (_userRole == UserModels.UserRole.author) {
-          await _authService.firestore
-              .collection('authors')
-              .doc(_currentUser!.id)
-              .update(updates);
-        } else {
-          await _authService.firestore
-              .collection('readers')
-              .doc(_currentUser!.id)
-              .update(updates);
-        }
-
-        // Update local state
-        if (_currentUser is Author) {
-          final author = _currentUser as Author;
-          _currentUser = author.copyWith(
-            name: name ?? author.name,
-            profileImage: profileImage ?? author.profileImage,
-          );
-        } else if (_currentUser is Reader) {
-          final reader = _currentUser as Reader;
-          _currentUser = reader.copyWith(
-            name: name ?? reader.name,
-            profileImage: profileImage ?? reader.profileImage,
-          );
-        }
+      if (updates.isEmpty) {
+        _setLoading(false);
+        return;
       }
 
-      notifyListeners();
+      // Update both collections
+      final batch = _authService.firestore.batch();
+      final uid = _currentUser!.id;
+
+      batch.update(
+        _authService.firestore.collection('users').doc(uid),
+        updates,
+      );
+
+      if (_userRole == UserModels.UserRole.author) {
+        batch.update(
+          _authService.firestore.collection('authors').doc(uid),
+          updates,
+        );
+      } else {
+        batch.update(
+          _authService.firestore.collection('readers').doc(uid),
+          updates,
+        );
+      }
+
+      await batch.commit();
+
+      // Update local state
+      _updateLocalUser(name: name, profileImage: profileImage);
+      _setLoading(false);
     } catch (e) {
-      _errorMessage = e is AuthService.AuthException ? e.message : e.toString();
-      notifyListeners();
+      _handleError(e);
     }
   }
 
-  // Helper _convertUserRole
+  // PRIVATE HELPERS
+
+  void _setLoading(bool value) {
+    _isLoading = value;
+    notifyListeners();
+  }
+
+  void _clearUser() {
+    _currentUser = null;
+    _userRole = null;
+    _isLoading = false;
+    notifyListeners();
+  }
+
+  void _handleError(dynamic error) {
+    _errorMessage = error is AuthService.AuthException
+        ? error.message
+        : error.toString();
+    _isLoading = false;
+    notifyListeners();
+  }
+
+  void _updateLocalUser({String? name, String? profileImage}) {
+    if (_currentUser is Author) {
+      final author = _currentUser as Author;
+      _currentUser = author.copyWith(
+        name: name ?? author.name,
+        profileImage: profileImage ?? author.profileImage,
+      );
+    } else if (_currentUser is Reader) {
+      final reader = _currentUser as Reader;
+      _currentUser = reader.copyWith(
+        name: name ?? reader.name,
+        profileImage: profileImage ?? reader.profileImage,
+      );
+    }
+    notifyListeners();
+  }
+
   UserModels.UserRole? _convertUserRole(AuthService.UserRole? serviceRole) {
     if (serviceRole == null) return null;
     return serviceRole == AuthService.UserRole.author
@@ -282,154 +303,3 @@ class AuthProvider extends ChangeNotifier {
         : AuthService.UserRole.reader;
   }
 }
-
-// import 'package:flutter/material.dart';
-// import 'package:pixelpost_using_flutter/models/author.dart';
-// import 'package:pixelpost_using_flutter/models/user.dart';
-// import 'package:pixelpost_using_flutter/models/reader.dart';
-
-// class AuthProvider extends ChangeNotifier {
-//   User? _currentUser;
-//   UserRole? _userRole;
-//   bool _isLoading = false;
-//   String? _errorMessage;
-
-//   // Getters
-//   User? get currentUser => _currentUser;
-//   UserRole? get userRole => _userRole;
-//   bool get isLoading => _isLoading;
-//   String? get errorMessage => _errorMessage;
-//   bool get isAuthenticated => _currentUser != null;
-//   bool get isAuthor => _userRole == UserRole.author;
-//   bool get isReader => _userRole == UserRole.reader;
-
-//   // Login method
-//   Future<bool> login(String email, String password) async {
-//     try {
-//       final user = await _authService.signInWithEmailAndPassword(
-//         email: email,
-//         password: password,
-//       );
-
-//       // Get user role from Firestore
-//       final role = await _authService.getUserRole(user.uid);
-//       final userData = await _authService.getUserData(user.uid);
-
-//       if (role == UserRole.author) {
-//         _currentUser = Author.fromMap(userData!);
-//       } else {
-//         _currentUser = Reader.fromMap(userData!);
-//       }
-
-//       _userRole = role;
-//       notifyListeners();
-//       return true;
-//     } catch (e) {
-//       // Handle error
-//       return false;
-//     }
-//   }
-
-//   // Register method
-//   Future<bool> register({
-//     required String name,
-//     required String email,
-//     required String password,
-//     required UserRole role,
-//   }) async {
-//     _isLoading = true;
-//     _errorMessage = null;
-//     notifyListeners();
-
-//     try {
-//       // TODO: Create user in Firebase Auth
-//       // TODO: Create user document in Firestore
-
-//       await Future.delayed(const Duration(seconds: 2));
-
-//       _userRole = role;
-//       if (role == UserRole.author) {
-//         _currentUser = Author(
-//           id: 'newuser123',
-//           name: name,
-//           email: email,
-//           joinedDate: DateTime.now(),
-//         );
-//       } else {
-//         _currentUser = Reader(
-//           id: 'newuser123',
-//           name: name,
-//           email: email,
-//           joinedDate: DateTime.now(),
-//         );
-//       }
-
-//       _isLoading = false;
-//       notifyListeners();
-//       return true;
-//     } catch (e) {
-//       _errorMessage = e.toString();
-//       _isLoading = false;
-//       notifyListeners();
-//       return false;
-//     }
-//   }
-
-//   // Logout method
-//   Future<void> logout() async {
-//     _currentUser = null;
-//     _userRole = null;
-//     _errorMessage = null;
-//     notifyListeners();
-//   }
-
-//   // Update user profile
-//   Future<void> updateProfile({String? name, String? profileImage}) async {
-//     if (_currentUser == null) return;
-
-//     try {
-//       // TODO: Update in database
-
-//       if (_currentUser is Author) {
-//         final author = _currentUser as Author;
-//         _currentUser = author.copyWith(
-//           name: name ?? author.name,
-//           profileImage: profileImage ?? author.profileImage,
-//         );
-//       } else if (_currentUser is Reader) {
-//         final reader = _currentUser as Reader;
-//         _currentUser = reader.copyWith(
-//           name: name ?? reader.name,
-//           profileImage: profileImage ?? reader.profileImage,
-//         );
-//       }
-
-//       notifyListeners();
-//     } catch (e) {
-//       _errorMessage = e.toString();
-//       notifyListeners();
-//     }
-//   }
-
-//   // Check if user session exists (on app start)
-//   Future<void> checkAuthStatus() async {
-//     _isLoading = true;
-//     notifyListeners();
-
-//     try {
-//       // TODO: Check SharedPreferences or Firebase Auth state
-//       // If session exists, fetch user data
-
-//       await Future.delayed(const Duration(seconds: 1));
-
-//       // Mock: No session found
-//       _currentUser = null;
-//       _userRole = null;
-//     } catch (e) {
-//       _errorMessage = e.toString();
-//     } finally {
-//       _isLoading = false;
-//       notifyListeners();
-//     }
-//   }
-// }

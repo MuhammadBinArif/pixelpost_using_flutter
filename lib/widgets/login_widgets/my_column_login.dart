@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:pixelpost_using_flutter/pages/auth/author_or_reader_signup_decision_page.dart';
 import 'package:provider/provider.dart';
 import 'package:pixelpost_using_flutter/providers/auth_provider.dart';
 import 'package:pixelpost_using_flutter/services/auth/authentication_service.dart';
@@ -6,6 +7,8 @@ import 'package:pixelpost_using_flutter/widgets/login_or_signup_widgets/my_form_
 import 'package:pixelpost_using_flutter/widgets/login_widgets/my_row_forgot_password.dart';
 import 'package:pixelpost_using_flutter/widgets/login_widgets/my_row_no_account.dart';
 import 'package:pixelpost_using_flutter/widgets/my_text.dart';
+// ADD THESE IMPORTS
+import 'package:pixelpost_using_flutter/pages/home_page.dart';
 
 class MyColumnLogin extends StatefulWidget {
   const MyColumnLogin({super.key});
@@ -15,22 +18,14 @@ class MyColumnLogin extends StatefulWidget {
 }
 
 class _MyColumnLoginState extends State<MyColumnLogin> {
-  // FIX 1: Direct initialization is safer than late final + initState
   final TextEditingController emailController = TextEditingController();
   final TextEditingController passwordController = TextEditingController();
   final GlobalKey<FormState> _formKey = GlobalKey<FormState>();
 
-  // We use this specific instance for resend verification
   final AuthenticationService _authService = AuthenticationService();
 
   bool _isLoading = false;
   bool _obscurePassword = true;
-
-  @override
-  void initState() {
-    super.initState();
-    // Controllers are already initialized at declaration
-  }
 
   void _showError(String message) {
     if (!mounted) return;
@@ -52,17 +47,18 @@ class _MyColumnLoginState extends State<MyColumnLogin> {
     setState(() => _isLoading = true);
 
     try {
-      // Use Provider to login
       final authProvider = Provider.of<AuthProvider>(context, listen: false);
       final success = await authProvider.login(email, password);
 
       if (!mounted) return;
 
       if (success) {
-        // Success: Close sheet and let AuthGate handle navigation
-        if (mounted) Navigator.pop(context);
+        // NAVIGATE TO HOME PAGE INSTEAD OF JUST POPPING
+        Navigator.pushReplacement(
+          context,
+          MaterialPageRoute(builder: (context) => const HomePage()),
+        );
       } else {
-        // Fail: Show error from provider
         final errorMsg = authProvider.errorMessage;
         if (errorMsg != null && errorMsg.isNotEmpty) {
           _showError(errorMsg);
@@ -106,13 +102,11 @@ class _MyColumnLoginState extends State<MyColumnLogin> {
 
   @override
   Widget build(BuildContext context) {
-    // FIX 2: Use MediaQuery.of for better compatibility
     final size = MediaQuery.of(context).size;
     final height = size.height;
     final primaryColor = const Color.fromARGB(255, 100, 125, 255);
 
     return SingleChildScrollView(
-      // Fix 3: Use Padding directly on ScrollView for keyboard handling
       padding: EdgeInsets.only(
         bottom: MediaQuery.of(context).viewInsets.bottom,
       ),
@@ -121,7 +115,6 @@ class _MyColumnLoginState extends State<MyColumnLogin> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            // Handle
             Container(
               width: 40,
               height: 5,
@@ -132,7 +125,6 @@ class _MyColumnLoginState extends State<MyColumnLogin> {
               ),
             ),
 
-            // Role Indicator
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
               decoration: BoxDecoration(
@@ -156,7 +148,6 @@ class _MyColumnLoginState extends State<MyColumnLogin> {
 
             const SizedBox(height: 24),
 
-            // Title
             const Align(
               alignment: Alignment.centerLeft,
               child: MyText(
@@ -176,7 +167,6 @@ class _MyColumnLoginState extends State<MyColumnLogin> {
             ),
             const SizedBox(height: 32),
 
-            // Email Input
             _buildInput(
               controller: emailController,
               hint: "Email Address",
@@ -185,7 +175,6 @@ class _MyColumnLoginState extends State<MyColumnLogin> {
             ),
             const SizedBox(height: 20),
 
-            // Password Input
             _buildPasswordInput(
               controller: passwordController,
               hint: "Password",
@@ -199,12 +188,10 @@ class _MyColumnLoginState extends State<MyColumnLogin> {
 
             const SizedBox(height: 20),
 
-            // FIX 4: Removed onResend parameter
             MyRowForgotPassword(onResend: _resendVerificationEmail),
 
             const SizedBox(height: 40),
 
-            // Login Button
             SizedBox(
               width: double.infinity,
               height: 56,
@@ -223,7 +210,7 @@ class _MyColumnLoginState extends State<MyColumnLogin> {
                         height: 24,
                         child: CircularProgressIndicator(
                           strokeWidth: 2,
-                          color: Colors.white,
+                          color: Color.fromARGB(255, 100, 125, 255),
                         ),
                       )
                     : const Text(
@@ -237,7 +224,48 @@ class _MyColumnLoginState extends State<MyColumnLogin> {
               ),
             ),
             SizedBox(height: height * 0.05),
-            const MyRowNoAccount(),
+
+            // OPTION 1: If MyRowNoAccount accepts onTap parameter
+            // MyRowNoAccount(
+            //   onSignUpTap: () {
+            //     Navigator.push(
+            //       context,
+            //       MaterialPageRoute(
+            //         builder: (context) => const AuthorOrReaderSignupDecisionPage(),
+            //       ),
+            //     );
+            //   },
+            // ),
+
+            // OPTION 2: Replace MyRowNoAccount with inline implementation
+            Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                const Text(
+                  "Don't have an account? ",
+                  style: TextStyle(color: Colors.grey),
+                ),
+                GestureDetector(
+                  onTap: () {
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (context) =>
+                            const AuthorOrReaderSignupDecisionPage(),
+                      ),
+                    );
+                  },
+                  child: Text(
+                    "Sign Up",
+                    style: TextStyle(
+                      color: primaryColor,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+
             SizedBox(height: height * 0.08),
           ],
         ),
@@ -295,384 +323,3 @@ class _MyColumnLoginState extends State<MyColumnLogin> {
     );
   }
 }
-
-// import 'package:flutter/material.dart';
-// import 'package:pixelpost_using_flutter/services/auth/authentication_service.dart'; // Adjust path
-// import 'package:pixelpost_using_flutter/pages/main_page.dart';
-// import 'package:pixelpost_using_flutter/widgets/login_or_signup_widgets/my_button.dart';
-// import 'package:pixelpost_using_flutter/widgets/login_or_signup_widgets/my_form_field.dart';
-// import 'package:pixelpost_using_flutter/widgets/login_widgets/my_row_forgot_password.dart';
-// import 'package:pixelpost_using_flutter/widgets/login_widgets/my_row_no_account.dart';
-// import 'package:pixelpost_using_flutter/widgets/login_or_signup_widgets/my_bottom_sheet_handle.dart';
-// import 'package:pixelpost_using_flutter/widgets/my_text.dart';
-
-// class MyColumnLogin extends StatefulWidget {
-//   const MyColumnLogin({super.key});
-
-//   @override
-//   State<MyColumnLogin> createState() => _MyColumnLoginState();
-// }
-
-// class _MyColumnLoginState extends State<MyColumnLogin> {
-//   final TextEditingController emailController = TextEditingController();
-//   final TextEditingController passwordController = TextEditingController();
-//   final GlobalKey<FormState> _formKey = GlobalKey<FormState>();
-//   final AuthenticationService _authService =
-//       AuthenticationService(); // 👈 Use service
-//   bool _isLoading = false;
-
-//   void _showError(String message) {
-//     ScaffoldMessenger.of(context).showSnackBar(
-//       SnackBar(
-//         content: Text(message),
-//         backgroundColor: Colors.red,
-//         duration: const Duration(seconds: 3),
-//       ),
-//     );
-//   }
-
-//   Future<void> _login() async {
-//     if (!_formKey.currentState!.validate()) return;
-
-//     final email = emailController.text.trim();
-//     final password = passwordController.text;
-
-//     setState(() => _isLoading = true);
-
-//     try {
-//       // Sign in with Firebase
-//       await _authService.signInWithEmailAndPassword(
-//         email: email,
-//         password: password,
-//       );
-
-//       // Check email verification status
-//       final isVerified = _authService.isEmailVerified;
-
-//       if (!mounted) return;
-
-//       if (isVerified) {
-//         // ✅ Verified user → proceed to app
-//         Navigator.pushReplacement(
-//           context,
-//           MaterialPageRoute(builder: (_) => const MainPage()),
-//         );
-//       } else {
-//         // ❌ Unverified user → show verification screen
-//         _showUnverifiedUserDialog(email);
-//       }
-//     } on AuthException catch (e) {
-//       if (!mounted) return;
-//       _showError(e.message);
-//     } catch (e) {
-//       if (!mounted) return;
-//       _showError('An unexpected error occurred. Please check your connection.');
-//     } finally {
-//       if (mounted) setState(() => _isLoading = false);
-//     }
-//   }
-
-//   void _showUnverifiedUserDialog(String email) {
-//     showDialog(
-//       context: context,
-//       builder: (context) => AlertDialog(
-//         title: const Text('Email Not Verified'),
-//         content: Column(
-//           mainAxisSize: MainAxisSize.min,
-//           children: [
-//             const Text('Your email address is not verified.'),
-//             const SizedBox(height: 10),
-//             Text('We sent a verification link to:\n$email'),
-//           ],
-//         ),
-//         actions: [
-//           TextButton(
-//             onPressed: () {
-//               Navigator.pop(context); // Close dialog
-//             },
-//             child: const Text('Cancel'),
-//           ),
-//           ElevatedButton(
-//             onPressed: () async {
-//               Navigator.pop(context); // Close dialog
-//               await _resendVerificationEmail();
-//             },
-//             child: const Text('Resend Verification'),
-//           ),
-//         ],
-//       ),
-//     );
-//   }
-
-//   Future<void> _resendVerificationEmail() async {
-//     setState(() => _isLoading = true);
-//     try {
-//       await _authService.sendEmailVerification();
-//       if (!mounted) return;
-
-//       ScaffoldMessenger.of(context).showSnackBar(
-//         const SnackBar(
-//           content: Text('Verification email resent!'),
-//           backgroundColor: Colors.green,
-//         ),
-//       );
-//     } on AuthException catch (e) {
-//       if (!mounted) return;
-//       _showError(e.message);
-//     } catch (e) {
-//       if (!mounted) return;
-//       _showError('Failed to resend verification email.');
-//     } finally {
-//       if (mounted) setState(() => _isLoading = false);
-//     }
-//   }
-
-//   @override
-//   void dispose() {
-//     emailController.dispose();
-//     passwordController.dispose();
-//     super.dispose();
-//   }
-
-//   @override
-//   Widget build(BuildContext context) {
-//     final size = MediaQuery.of(context).size;
-//     final width = size.width;
-//     final height = size.height;
-
-//     return SingleChildScrollView(
-//       child: Form(
-//         key: _formKey,
-//         child: Column(
-//           mainAxisSize: MainAxisSize.min,
-//           crossAxisAlignment: CrossAxisAlignment.start,
-//           children: [
-//             MyBottomSheetHandle(),
-//             SizedBox(height: height * 0.02),
-//             const SizedBox(height: 16),
-
-//             MyText(
-//               text: "Welcome Back!",
-//               fontsize: 28,
-//               fontWeight: FontWeight.bold,
-//             ),
-//             SizedBox(height: height * 0.05),
-
-//             MyText(
-//               text: "Email Address",
-//               color: Colors.grey,
-//               fontsize: 15,
-//               fontWeight: FontWeight.w500,
-//             ),
-//             SizedBox(height: height * 0.01),
-
-//             MyFormField(
-//               controller: emailController,
-//               labelText: "Email",
-//               suffixIcon: const Icon(Icons.email),
-//               hintText: "Enter your email",
-//               validator: (value) {
-//                 if (value == null || value.trim().isEmpty) {
-//                   return 'Email is required';
-//                 }
-//                 if (!RegExp(r'^[^@]+@[^@]+\.[^@]+').hasMatch(value.trim())) {
-//                   return 'Please enter a valid email';
-//                 }
-//                 return null;
-//               },
-//             ),
-//             SizedBox(height: height * 0.035),
-
-//             MyText(
-//               text: "Password",
-//               color: Colors.grey,
-//               fontsize: 15,
-//               fontWeight: FontWeight.w500,
-//             ),
-//             SizedBox(height: height * 0.01),
-
-//             MyFormField(
-//               controller: passwordController,
-//               labelText: "Password",
-//               suffixIcon: const Icon(Icons.lock),
-//               hintText: "Enter your password",
-//               obscureText: true,
-//               validator: (value) {
-//                 if (value == null || value.isEmpty) {
-//                   return 'Password is required';
-//                 }
-//                 if (value.length < 6) {
-//                   return 'Password must be at least 6 characters';
-//                 }
-//                 return null;
-//               },
-//             ),
-//             SizedBox(height: height * 0.03),
-//             MyRowForgotPassword(),
-//             SizedBox(height: height * 0.055),
-
-//             MyButton(
-//               width: width * 0.9,
-//               height: height * 0.07,
-//               onTap: _isLoading ? null : _login,
-//               child: Center(
-//                 child: _isLoading
-//                     ? const CircularProgressIndicator(color: Colors.white)
-//                     : MyText(text: "Login", fontsize: 25, color: Colors.white),
-//               ),
-//             ),
-//             SizedBox(height: height * 0.08),
-//             MyRowNoAccount(),
-//             SizedBox(height: height * 0.08),
-//           ],
-//         ),
-//       ),
-//     );
-//   }
-// }
-
-// import 'package:flutter/material.dart';
-
-// import 'package:pixelpost_using_flutter/pages/main_page.dart';
-// import 'package:pixelpost_using_flutter/widgets/login_or_signup_widgets/my_button.dart';
-// import 'package:pixelpost_using_flutter/widgets/login_or_signup_widgets/my_form_field.dart';
-// import 'package:pixelpost_using_flutter/widgets/login_widgets/my_row_forgot_password.dart';
-// import 'package:pixelpost_using_flutter/widgets/login_widgets/my_row_no_account.dart';
-// import 'package:pixelpost_using_flutter/widgets/my_bottom_sheet_handle.dart';
-// import 'package:pixelpost_using_flutter/widgets/my_text.dart';
-
-// class MyColumnLogin extends StatefulWidget {
-//   const MyColumnLogin({super.key});
-
-//   @override
-//   State<MyColumnLogin> createState() => _MyColumnLoginState();
-// }
-
-// class _MyColumnLoginState extends State<MyColumnLogin> {
-//   // ✅ Declare ALL state OUTSIDE build()
-//   final TextEditingController emailController = TextEditingController();
-//   final TextEditingController passwordController = TextEditingController();
-//   final GlobalKey<FormState> _formKey = GlobalKey<FormState>();
-
-//   @override
-//   void dispose() {
-//     emailController.dispose();
-//     passwordController.dispose();
-//     super.dispose();
-//   }
-
-//   @override
-//   Widget build(BuildContext context) {
-//     final size = MediaQuery.of(context).size;
-//     final width = size.width;
-//     final height = size.height;
-
-//     return SingleChildScrollView(
-//       child: Form(
-//         key: _formKey, // 🔑 Attach Form key
-//         child: Column(
-//           mainAxisSize: MainAxisSize.min,
-//           crossAxisAlignment: CrossAxisAlignment.start,
-//           children: [
-//             MyBottomSheetHandle(),
-//             SizedBox(height: height * 0.02),
-//             const SizedBox(height: 16),
-
-//             MyText(
-//               text: "Welcome Back!",
-//               fontsize: 28,
-//               fontWeight: FontWeight.bold,
-//             ),
-//             SizedBox(height: height * 0.05),
-
-//             MyText(
-//               text: "Email Address",
-//               color: Colors.grey,
-//               fontsize: 15,
-//               fontWeight: FontWeight.w500,
-//             ),
-//             SizedBox(height: height * 0.01),
-
-//             // ✅ Email field with validator
-//             MyFormField(
-//               controller: emailController,
-//               labelText: "Email",
-//               suffixIcon: const Icon(Icons.email),
-//               hintText: "Enter your email",
-//               validator: (value) {
-//                 if (value == null || value.trim().isEmpty) {
-//                   return 'Email is required';
-//                 }
-//                 final emailRegex = RegExp(r'^[^@]+@[^@]+\.[^@]+');
-//                 if (!emailRegex.hasMatch(value.trim())) {
-//                   return 'Please enter a valid email';
-//                 }
-//                 return null;
-//               },
-//             ),
-//             SizedBox(height: height * 0.035),
-
-//             MyText(
-//               text: "Password",
-//               color: Colors.grey,
-//               fontsize: 15,
-//               fontWeight: FontWeight.w500,
-//             ),
-//             SizedBox(height: height * 0.01),
-
-//             // ✅ Password field with validator
-//             MyFormField(
-//               controller: passwordController,
-//               labelText: "Password",
-//               suffixIcon: const Icon(Icons.lock),
-//               hintText: "Enter your password",
-//               obscureText: true,
-//               validator: (value) {
-//                 if (value == null || value.isEmpty) {
-//                   return 'Password is required';
-//                 }
-//                 if (value.length < 6) {
-//                   return 'Password must be at least 6 characters';
-//                 }
-//                 return null;
-//               },
-//             ),
-//             SizedBox(height: height * 0.03),
-//             MyRowForgotPassword(),
-//             SizedBox(height: height * 0.055),
-
-//             // ✅ Login Button
-//             MyButton(
-//               width: width * 0.9,
-//               height: height * 0.07,
-//               onTap: () {
-//                 // 🔍 Force validation
-//                 if (_formKey.currentState!.validate()) {
-//                   FocusScope.of(context).unfocus(); // hide keyboard
-
-//                   // ✅ Show success or navigate
-//                   ScaffoldMessenger.of(context).showSnackBar(
-//                     const SnackBar(content: Text('✅ Logging in...')),
-//                   );
-
-//                   // Example navigation
-//                   Navigator.pushReplacement(
-//                     context,
-//                     MaterialPageRoute(builder: (_) => const MainPage()),
-//                   );
-//                 }
-//                 // ❌ If invalid, TextFormField automatically shows error
-//               },
-//               child: Center(
-//                 child: MyText(text: "Login", fontsize: 25, color: Colors.white),
-//               ),
-//             ),
-//             SizedBox(height: height * 0.08),
-//             MyRowNoAccount(),
-//             SizedBox(height: height * 0.08),
-//           ],
-//         ),
-//       ),
-//     );
-//   }
-// }

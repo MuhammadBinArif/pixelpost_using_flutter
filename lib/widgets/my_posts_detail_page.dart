@@ -1,15 +1,25 @@
 import 'package:flutter/material.dart';
+import 'package:pixelpost_using_flutter/models/article.dart';
 import 'package:pixelpost_using_flutter/widgets/login_or_signup_widgets/my_image.dart';
 import 'package:pixelpost_using_flutter/widgets/my_text.dart';
 
 class MyPostsDetailPage extends StatelessWidget {
-  const MyPostsDetailPage({super.key});
+  final Article? article; // Make optional for backward compatibility
+
+  const MyPostsDetailPage({super.key, this.article});
 
   @override
   Widget build(BuildContext context) {
     var size = MediaQuery.of(context).size;
     var width = size.width;
     var height = size.height;
+
+    // Use article data if provided, otherwise use hardcoded values
+    final title = article?.title ?? "The snack that everyone is craving for";
+    final author = article?.authorName ?? "Doritos";
+    final imageUrl = article?.coverImage;
+    final content = article?.content ?? "Default content...";
+
     return Scaffold(
       backgroundColor: const Color.fromARGB(230, 255, 255, 255),
       body: Padding(
@@ -31,11 +41,22 @@ class MyPostsDetailPage extends StatelessWidget {
                 ],
               ),
               SizedBox(height: height * 0.03),
-              MyImage(),
+              // Use MyImage widget if it can accept a URL, or use Image.network
+              imageUrl != null
+                  ? Image.network(
+                      imageUrl,
+                      width: double.infinity,
+                      height: height * 0.3,
+                      fit: BoxFit.cover,
+                    )
+                  : const MyImage(), // Your existing widget
               SizedBox(height: height * 0.03),
-              MyText(text: "Doritos", color: Colors.grey),
+              MyText(text: author, color: Colors.grey),
               SizedBox(height: height * 0.03),
-              MyText(text: "The snack that everyone is craving for"),
+              MyText(text: title),
+              SizedBox(height: height * 0.03),
+              // Add article content
+              Text(content, style: const TextStyle(fontSize: 16)),
             ],
           ),
         ),

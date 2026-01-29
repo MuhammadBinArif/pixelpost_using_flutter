@@ -1,6 +1,13 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:flutter/foundation.dart';
 import 'package:pixelpost_using_flutter/models/user.dart';
 
+/// Reader model with reading tracking and personalization.
+///
+/// ⚠️ ARCHITECTURE WARNING: This model stores reading history in the user document.
+/// For active readers (>1000 articles), this approaches Firestore's 1MB document limit.
+/// Consider migrating readingHistory to a subcollection 'users/{id}/history'.
+@immutable
 class Reader extends User {
   final List<String> favouriteArticleIds;
   final List<String> readArticleIds;
@@ -11,13 +18,13 @@ class Reader extends User {
   final Map<String, double> readingProgress;
   final List<String> preferredCategories;
 
-  Reader({
+  const Reader({
     required super.id,
     required super.name,
     required super.email,
     super.profileImage,
     required super.joinedDate,
-    super.isActive,
+    super.isActive = true,
     this.favouriteArticleIds = const [],
     this.readArticleIds = const [],
     this.followingAuthorIds = const [],
@@ -28,20 +35,23 @@ class Reader extends User {
     this.preferredCategories = const [],
   }) : super(role: UserRole.reader);
 
+  /// Serializes to Firestore Map.
+  ///
+  /// ⚠️ Excludes 'id' to prevent data duplication with Firestore metadata.
+  @override
   Map<String, dynamic> toMap() {
     return {
-      'id': id,
       'name': name,
       'email': email,
       'profileImage': profileImage,
-      'joinedDate': Timestamp.fromDate(joinedDate),
-      'role': role.name,
+      'joinedDate': joinedDate,
+      'role': role.value, // Stable string, NOT .name
       'isActive': isActive,
       'favouriteArticleIds': favouriteArticleIds,
       'readArticleIds': readArticleIds,
       'followingAuthorIds': followingAuthorIds,
       'readingHistory': readingHistory.map(
-        (key, value) => MapEntry(key, Timestamp.fromDate(value)),
+        (key, value) => MapEntry(key, value), // Firestore handles DateTime
       ),
       'bookmarkedArticleIds': bookmarkedArticleIds,
       'likedArticleIds': likedArticleIds,
@@ -50,38 +60,118 @@ class Reader extends User {
     };
   }
 
-  factory Reader.fromMap(Map<String, dynamic> map) {
+  /// Deserializes with defensive type checking.
+  ///
+  /// Requires [documentId] from Firestore snapshot.
+  factory Reader.fromMap(
+    Map<String, dynamic> map, {
+    required String documentId,
+  }) {
+    // Validate critical fields
+    if (map['email'] is! String) {
+      throw FormatException('Reader data missing valid email');
+    }
+
     return Reader(
-      id: map['id'] ?? '',
-      name: map['name'] ?? '',
-      email: map['email'] ?? '',
-      profileImage: map['profileImage'],
-      joinedDate: (map['joinedDate'] as Timestamp?)?.toDate() ?? DateTime.now(),
-      isActive: map['isActive'] ?? true,
-      favouriteArticleIds: List<String>.from(map['favouriteArticleIds'] ?? []),
-      readArticleIds: List<String>.from(map['readArticleIds'] ?? []),
-      followingAuthorIds: List<String>.from(map['followingAuthorIds'] ?? []),
-      readingHistory:
-          (map['readingHistory'] as Map<String, dynamic>?)?.map(
-            (key, value) => MapEntry(key, (value as Timestamp).toDate()),
-          ) ??
-          {},
-      bookmarkedArticleIds: List<String>.from(
-        map['bookmarkedArticleIds'] ?? [],
-      ),
-      likedArticleIds: List<String>.from(map['likedArticleIds'] ?? []),
-      readingProgress:
-          (map['readingProgress'] as Map<String, dynamic>?)?.map(
-            (key, value) => MapEntry(key, (value as num).toDouble()),
-          ) ??
-          {},
-      preferredCategories: List<String>.from(map['preferredCategories'] ?? []),
+      id: documentId, // Use Firestore document ID
+      name: map['name'] as String? ?? 'Unknown Reader',
+      email: map['email'] as String,
+      profileImage: map['profileImage'] as String?,
+      joinedDate: _parseTimestamp(map['joinedDate']) ?? DateTime.now(),
+      isActive: map['isActive'] as bool? ?? true,
+      favouriteArticleIds: _parseStringList(map['favouriteArticleIds']),
+      readArticleIds: _parseStringList(map['readArticleIds']),
+      followingAuthorIds: _parseStringList(map['followingAuthorIds']),
+      readingHistory: _parseTimestampMap(map['readingHistory']),
+      bookmarkedArticleIds: _parseStringList(map['bookmarkedArticleIds']),
+      likedArticleIds: _parseStringList(map['likedArticleIds']),
+      readingProgress: _parseDoubleMap(map['readingProgress']),
+      preferredCategories: _parseStringList(map['preferredCategories']),
     );
   }
 
   factory Reader.fromFirestore(DocumentSnapshot doc) {
-    final data = doc.data() as Map<String, dynamic>;
-    return Reader.fromMap(data);
+    final data = doc.data() as Map<String, dynamic>? ?? {};
+    return Reader.fromMap(data, documentId: doc.id);
+  }
+
+  // Safe parsing helpers
+
+  static List<String> _parseStringList(dynamic value) {
+    if (value == null) return const [];
+    if (value is! List) return const [];
+    return value.whereType<String>().toList();
+  }
+
+  static Map<String, DateTime> _parseTimestampMap(dynamic value) {
+    if (value == null) return const {};
+    if (value is! Map) return const {};
+
+    return value.map((key, val) {
+      final date = _parseTimestamp(val);
+      return MapEntry(key.toString(), date ?? DateTime.now());
+    });
+  }
+
+  static Map<String, double> _parseDoubleMap(dynamic value) {
+    if (value == null) return const {};
+    if (value is! Map) return const {};
+
+    return value.map((key, val) {
+      final doubleVal = (val is num) ? val.toDouble() : 0.0;
+      return MapEntry(key.toString(), doubleVal);
+    });
+  }
+
+  static DateTime? _parseTimestamp(dynamic value) {
+    if (value == null) return null;
+    if (value is Timestamp) return value.toDate();
+    if (value is DateTime) return value;
+    return null;
+  }
+
+  /// Adds article to read list with timestamp.
+  ///
+  /// ⚠️ This increases document size. Monitor for large readers.
+  Reader markAsRead(String articleId) {
+    if (readArticleIds.contains(articleId)) return this;
+
+    final newHistory = Map<String, DateTime>.from(readingHistory)
+      ..[articleId] = DateTime.now();
+
+    return copyWith(
+      readArticleIds: [...readArticleIds, articleId],
+      readingHistory: newHistory,
+    );
+  }
+
+  /// Toggle bookmark immutably.
+  Reader toggleBookmark(String articleId) {
+    final bookmarks = List<String>.from(bookmarkedArticleIds);
+    if (bookmarks.contains(articleId)) {
+      bookmarks.remove(articleId);
+    } else {
+      bookmarks.add(articleId);
+    }
+    return copyWith(bookmarkedArticleIds: bookmarks);
+  }
+
+  /// Update reading progress (0.0 to 1.0).
+  Reader updateProgress(String articleId, double progress) {
+    final newProgress = Map<String, double>.from(readingProgress)
+      ..[articleId] = progress.clamp(0.0, 1.0);
+    return copyWith(readingProgress: newProgress);
+  }
+
+  /// Follow/unfollow author.
+  Reader toggleFollowAuthor(String authorId) {
+    final following = List<String>.from(followingAuthorIds);
+    if (following.contains(authorId)) {
+      following.remove(authorId);
+    } else {
+      following.add(authorId);
+    }
+    return copyWith(followingAuthorIds: following);
   }
 
   Reader copyWith({
@@ -115,4 +205,16 @@ class Reader extends User {
       isActive: isActive ?? this.isActive,
     );
   }
+
+  @override
+  String toString() =>
+      'Reader(id: $id, name: $name, readCount: ${readArticleIds.length})';
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is Reader && runtimeType == other.runtimeType && id == other.id;
+
+  @override
+  int get hashCode => id.hashCode;
 }
