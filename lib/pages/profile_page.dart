@@ -8,6 +8,7 @@ import 'package:pixelpost_using_flutter/models/user.dart';
 import 'package:pixelpost_using_flutter/models/author.dart';
 import 'package:pixelpost_using_flutter/models/reader.dart';
 import 'package:pixelpost_using_flutter/pages/author/write_article_page.dart';
+import 'package:pixelpost_using_flutter/services/cloudinary/cloudinary_service.dart';
 import 'package:pixelpost_using_flutter/widgets/login_or_signup_widgets/my_button.dart';
 import 'package:pixelpost_using_flutter/widgets/my_text.dart';
 
@@ -19,18 +20,19 @@ class ProfilePage extends StatefulWidget {
 }
 
 class _ProfilePageState extends State<ProfilePage> {
-  // State variables - Changed UserModel to User
   User? _currentUser;
   bool _isLoading = true;
   String? _errorMessage;
   File? _selectedImage;
   bool _isEditing = false;
+  bool _isSaving = false;
+  Completer<void>? _saveCompleter;
+
   final TextEditingController _nameController = TextEditingController();
   final TextEditingController _bioController = TextEditingController();
   final TextEditingController _socialLinksController = TextEditingController();
   StreamSubscription<DocumentSnapshot>? _userSubscription;
 
-  // Current user ID
   final String? _userId = FirebaseAuth.instance.currentUser?.uid;
 
   @override
@@ -39,7 +41,6 @@ class _ProfilePageState extends State<ProfilePage> {
     _loadUserProfile();
   }
 
-  /// Load user profile from Firestore
   void _loadUserProfile() {
     if (_userId == null) {
       setState(() {
@@ -69,17 +70,14 @@ class _ProfilePageState extends State<ProfilePage> {
               final data = snapshot.data() as Map<String, dynamic>;
               final role = data['role'] as String?;
 
-              // Determine user type based on role
               if (role == UserRole.author.value) {
                 _currentUser = Author.fromMap(data, documentId: snapshot.id);
               } else if (role == UserRole.reader.value) {
                 _currentUser = Reader.fromMap(data, documentId: snapshot.id);
               } else {
-                // Default to Reader for unknown roles (User is abstract)
                 _currentUser = Reader.fromMap(data, documentId: snapshot.id);
               }
 
-              // Initialize editing controllers
               _nameController.text = _currentUser!.name;
               if (_currentUser is Author) {
                 _bioController.text = (_currentUser as Author).bio ?? '';
@@ -109,27 +107,33 @@ class _ProfilePageState extends State<ProfilePage> {
         );
   }
 
-  /// Toggle edit mode
   void _toggleEditMode() async {
     if (_isEditing && _currentUser != null) {
-      setState(() => _isLoading = true);
-
+      setState(() {
+        _isSaving = true;
+        _isLoading = true;
+      });
       try {
         await _saveProfileChanges();
-        // Exit edit mode only on success
-        setState(() => _isEditing = false);
+        if (mounted) setState(() => _isEditing = false);
       } catch (e) {
-        // Stay in edit mode on failure
+        debugPrint('Save error: $e');
         if (mounted) {
-          ScaffoldMessenger.of(
-            context,
-          ).showSnackBar(SnackBar(content: Text('Failed to save: $e')));
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('Failed to save: $e'),
+              backgroundColor: Colors.red,
+            ),
+          );
         }
       } finally {
-        if (mounted) setState(() => _isLoading = false);
+        if (mounted)
+          setState(() {
+            _isSaving = false;
+            _isLoading = false;
+          });
       }
     } else {
-      // Entering edit mode - initialize controllers with current values
       _nameController.text = _currentUser?.name ?? '';
       if (_currentUser is Author) {
         _bioController.text = (_currentUser as Author).bio ?? '';
@@ -140,15 +144,29 @@ class _ProfilePageState extends State<ProfilePage> {
     }
   }
 
-  /// Save profile changes to Firestore
+  /// Save profile changes - with non-blocking image upload
   Future<void> _saveProfileChanges() async {
     final userId = FirebaseAuth.instance.currentUser?.uid;
 
     if (_currentUser == null) throw Exception('No user data');
     if (userId == null) throw Exception('Not authenticated');
-    if (userId != _currentUser!.id) throw Exception('ID mismatch');
 
-    // Create updated user object
+    String? imageUrl;
+    bool imageUploadFailed = false;
+
+    // Try to upload image if selected
+    if (_selectedImage != null) {
+      imageUrl = await _uploadProfileImage(userId);
+      imageUploadFailed = imageUrl == null;
+
+      if (imageUploadFailed) {
+        debugPrint(
+          '⚠️ Image upload failed, but continuing with profile save...',
+        );
+      }
+    }
+
+    // Create updated user object (with or without new image)
     final User updatedUser;
 
     if (_currentUser is Author) {
@@ -161,65 +179,169 @@ class _ProfilePageState extends State<ProfilePage> {
         socialLinks: _socialLinksController.text.trim().isNotEmpty
             ? _socialLinksController.text.trim()
             : null,
+        // Keep old image if new upload failed
+        profileImage: imageUrl ?? author.profileImage,
       );
     } else if (_currentUser is Reader) {
       final reader = _currentUser as Reader;
-      updatedUser = reader.copyWith(name: _nameController.text.trim());
+      updatedUser = reader.copyWith(
+        name: _nameController.text.trim(),
+        profileImage: imageUrl ?? reader.profileImage,
+      );
     } else {
       throw Exception('Unknown user type');
     }
 
-    // Update Firestore
+    // Update Firestore (this always executes regardless of image upload)
     await FirebaseFirestore.instance
         .collection('users')
         .doc(userId)
         .update(updatedUser.toMap());
 
-    // CRITICAL: Update local state immediately so UI reflects changes
-    // before the stream emits
+    // Update local state
     if (mounted) {
       setState(() {
         _currentUser = updatedUser;
+        // Only clear selected image if upload succeeded
+        if (imageUrl != null) _selectedImage = null;
       });
     }
 
-    // TODO: Upload profile image if _selectedImage is not null
-
+    // Show appropriate message
     if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Profile updated successfully'),
-          duration: Duration(seconds: 2),
-        ),
+      if (_selectedImage != null && imageUploadFailed) {
+        // Image failed but text saved
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Profile saved, but image upload failed. Tap image to retry.',
+            ),
+            backgroundColor: Colors.orange,
+            duration: Duration(seconds: 3),
+          ),
+        );
+      } else {
+        // Everything succeeded
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Profile updated successfully'),
+            backgroundColor: Colors.green,
+          ),
+        );
+      }
+    }
+  }
+
+  /// Upload profile image to Cloudinary with better handling
+  Future<String?> _uploadProfileImage(String userId) async {
+    if (_selectedImage == null) return null;
+
+    try {
+      debugPrint('🟢 Starting profile image upload...');
+
+      // Check file size first
+      final fileSize = await _selectedImage!.length();
+      debugPrint(
+        '📁 Original file size: ${(fileSize / 1024).toStringAsFixed(2)} KB',
       );
+
+      if (fileSize > 10 * 1024 * 1024) {
+        // > 10MB
+        throw Exception('Image too large. Please choose a smaller image.');
+      }
+
+      // Try upload with longer timeout (20 seconds for large files)
+      final imageUrl =
+          await CloudinaryService.uploadArticleCover(_selectedImage!).timeout(
+            const Duration(seconds: 20),
+            onTimeout: () {
+              throw TimeoutException(
+                'Upload took too long. Check your internet speed.',
+              );
+            },
+          );
+
+      if (imageUrl != null && imageUrl.isNotEmpty) {
+        debugPrint('🟢 Profile image uploaded: $imageUrl');
+        return imageUrl;
+      } else {
+        throw Exception('Upload failed - empty URL returned');
+      }
+    } on TimeoutException catch (e) {
+      debugPrint('🔴 Upload timeout: $e');
+      return null; // Return null so profile still saves
+    } catch (e) {
+      debugPrint('🔴 Upload error: $e');
+      return null; // Return null so profile still saves
     }
   }
 
-  /// Pick profile image from gallery
+  /// Compress image to reduce upload time
+  Future<File> _compressImage(File file) async {
+    // If file is small enough, return as-is
+    final fileSize = await file.length();
+    if (fileSize < 500 * 1024) return file; // < 500KB
+
+    try {
+      // You can use flutter_image_compress package here
+      // For now, we just return the original but you should add:
+      // return await FlutterImageCompress.compressWithFile(
+      //   file.absolute.path,
+      //   quality: 70,
+      //   minWidth: 800,
+      //   minHeight: 800,
+      // );
+      return file;
+    } catch (e) {
+      debugPrint('Compression failed, using original: $e');
+      return file;
+    }
+  }
+
   Future<void> _pickImage() async {
-    final picker = ImagePicker();
-    final pickedFile = await picker.pickImage(source: ImageSource.gallery);
-
-    if (pickedFile != null && mounted) {
-      setState(() {
-        _selectedImage = File(pickedFile.path);
-      });
+    try {
+      final picker = ImagePicker();
+      final pickedFile = await picker.pickImage(source: ImageSource.gallery);
+      if (pickedFile != null && mounted) {
+        setState(() {
+          _selectedImage = File(pickedFile.path);
+        });
+      }
+    } catch (e) {
+      debugPrint('Error picking image: $e');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Failed to pick image'),
+            backgroundColor: Colors.red,
+          ),
+        );
+      }
     }
   }
 
-  /// Take profile photo with camera
   Future<void> _takePhoto() async {
-    final picker = ImagePicker();
-    final pickedFile = await picker.pickImage(source: ImageSource.camera);
-
-    if (pickedFile != null && mounted) {
-      setState(() {
-        _selectedImage = File(pickedFile.path);
-      });
+    try {
+      final picker = ImagePicker();
+      final pickedFile = await picker.pickImage(source: ImageSource.camera);
+      if (pickedFile != null && mounted) {
+        setState(() {
+          _selectedImage = File(pickedFile.path);
+        });
+      }
+    } catch (e) {
+      debugPrint('Error taking photo: $e');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Failed to take photo'),
+            backgroundColor: Colors.red,
+          ),
+        );
+      }
     }
   }
 
-  /// Show image source options
   void _showImageSourceOptions() {
     showModalBottomSheet(
       context: context,
@@ -251,7 +373,6 @@ class _ProfilePageState extends State<ProfilePage> {
     );
   }
 
-  /// Sign out user
   Future<void> _signOut() async {
     try {
       await FirebaseAuth.instance.signOut();
@@ -263,14 +384,12 @@ class _ProfilePageState extends State<ProfilePage> {
     }
   }
 
-  /// Navigate to write article page (for authors)
   void _navigateToWriteArticle() {
     Navigator.of(
       context,
     ).push(MaterialPageRoute(builder: (context) => const WriteArticlePage()));
   }
 
-  /// Show stats for author
   Widget _buildAuthorStats(Author author) {
     return Container(
       padding: const EdgeInsets.all(16),
@@ -306,7 +425,6 @@ class _ProfilePageState extends State<ProfilePage> {
     );
   }
 
-  /// Show stats for reader
   Widget _buildReaderStats(Reader reader) {
     return Container(
       padding: const EdgeInsets.all(16),
@@ -360,7 +478,6 @@ class _ProfilePageState extends State<ProfilePage> {
     );
   }
 
-  /// Build quick actions based on user role
   Widget _buildQuickActions() {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -392,16 +509,12 @@ class _ProfilePageState extends State<ProfilePage> {
             ActionChip(
               avatar: const Icon(Icons.settings, size: 18),
               label: const Text('Settings'),
-              onPressed: () {
-                // Navigate to settings
-              },
+              onPressed: () {},
             ),
             ActionChip(
               avatar: const Icon(Icons.help, size: 18),
               label: const Text('Help & Support'),
-              onPressed: () {
-                // Navigate to help page
-              },
+              onPressed: () {},
             ),
           ],
         ),
@@ -409,8 +522,8 @@ class _ProfilePageState extends State<ProfilePage> {
     );
   }
 
-  /// Build profile info section
   Widget _buildProfileInfo() {
+    if (_currentUser == null) return const SizedBox.shrink();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -443,8 +556,10 @@ class _ProfilePageState extends State<ProfilePage> {
               ),
             ),
             IconButton(
-              icon: Icon(_isEditing ? Icons.save : Icons.edit),
-              onPressed: _toggleEditMode,
+              icon: _isSaving
+                  ? const CircularProgressIndicator(strokeWidth: 2)
+                  : Icon(_isEditing ? Icons.save : Icons.edit),
+              onPressed: _isSaving ? null : _toggleEditMode,
               tooltip: _isEditing ? 'Save Changes' : 'Edit Profile',
             ),
           ],
@@ -569,7 +684,6 @@ class _ProfilePageState extends State<ProfilePage> {
     );
   }
 
-  /// Build profile header with image
   Widget _buildProfileHeader() {
     return Stack(
       children: [
@@ -605,7 +719,6 @@ class _ProfilePageState extends State<ProfilePage> {
     );
   }
 
-  /// Safe method to get profile image provider
   ImageProvider? _getProfileImage() {
     if (_selectedImage != null) {
       return FileImage(_selectedImage!);
@@ -733,6 +846,7 @@ class _ProfilePageState extends State<ProfilePage> {
 
   @override
   void dispose() {
+    _saveCompleter?.complete();
     _userSubscription?.cancel();
     _nameController.dispose();
     _bioController.dispose();
