@@ -5,7 +5,6 @@ import 'package:pixelpost_using_flutter/providers/auth_provider.dart';
 import 'package:pixelpost_using_flutter/services/auth/authentication_service.dart';
 import 'package:pixelpost_using_flutter/widgets/login_or_signup_widgets/my_form_field.dart';
 import 'package:pixelpost_using_flutter/widgets/login_widgets/my_row_forgot_password.dart';
-import 'package:pixelpost_using_flutter/widgets/login_widgets/my_row_no_account.dart';
 import 'package:pixelpost_using_flutter/widgets/my_text.dart';
 // ADD THESE IMPORTS
 import 'package:pixelpost_using_flutter/pages/home_page.dart';
@@ -128,7 +127,7 @@ class _MyColumnLoginState extends State<MyColumnLogin> {
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
               decoration: BoxDecoration(
-                color: primaryColor.withOpacity(0.1),
+                color: primaryColor.withValues(alpha: 0.1),
                 borderRadius: BorderRadius.circular(30),
               ),
               child: Row(

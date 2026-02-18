@@ -24,9 +24,9 @@ class _ProfilePageState extends State<ProfilePage> {
   bool _isLoading = true;
   String? _errorMessage;
   File? _selectedImage;
+  File? _compressedImage; // ✅ Track compressed image separately
   bool _isEditing = false;
   bool _isSaving = false;
-  Completer<void>? _saveCompleter;
 
   final TextEditingController _nameController = TextEditingController();
   final TextEditingController _bioController = TextEditingController();
@@ -127,11 +127,12 @@ class _ProfilePageState extends State<ProfilePage> {
           );
         }
       } finally {
-        if (mounted)
+        if (mounted) {
           setState(() {
             _isSaving = false;
             _isLoading = false;
           });
+        }
       }
     } else {
       _nameController.text = _currentUser?.name ?? '';
@@ -154,9 +155,10 @@ class _ProfilePageState extends State<ProfilePage> {
     String? imageUrl;
     bool imageUploadFailed = false;
 
-    // Try to upload image if selected
-    if (_selectedImage != null) {
-      imageUrl = await _uploadProfileImage(userId);
+    // ✅ Try to upload image if selected (compressed or original)
+    final imageToUpload = _compressedImage ?? _selectedImage;
+    if (imageToUpload != null) {
+      imageUrl = await _uploadProfileImage(userId, imageToUpload);
       imageUploadFailed = imageUrl == null;
 
       if (imageUploadFailed) {
@@ -202,14 +204,17 @@ class _ProfilePageState extends State<ProfilePage> {
     if (mounted) {
       setState(() {
         _currentUser = updatedUser;
-        // Only clear selected image if upload succeeded
-        if (imageUrl != null) _selectedImage = null;
+        // ✅ Clear selected/compressed images after successful upload
+        if (imageUrl != null) {
+          _selectedImage = null;
+          _compressedImage = null;
+        }
       });
     }
 
     // Show appropriate message
     if (mounted) {
-      if (_selectedImage != null && imageUploadFailed) {
+      if (imageToUpload != null && imageUploadFailed) {
         // Image failed but text saved
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
@@ -233,17 +238,13 @@ class _ProfilePageState extends State<ProfilePage> {
   }
 
   /// Upload profile image to Cloudinary with better handling
-  Future<String?> _uploadProfileImage(String userId) async {
-    if (_selectedImage == null) return null;
-
+  Future<String?> _uploadProfileImage(String userId, File imageFile) async {
     try {
       debugPrint('🟢 Starting profile image upload...');
 
       // Check file size first
-      final fileSize = await _selectedImage!.length();
-      debugPrint(
-        '📁 Original file size: ${(fileSize / 1024).toStringAsFixed(2)} KB',
-      );
+      final fileSize = await imageFile.length();
+      debugPrint('📁 File size: ${(fileSize / 1024).toStringAsFixed(2)} KB');
 
       if (fileSize > 10 * 1024 * 1024) {
         // > 10MB
@@ -251,8 +252,8 @@ class _ProfilePageState extends State<ProfilePage> {
       }
 
       // Try upload with longer timeout (20 seconds for large files)
-      final imageUrl =
-          await CloudinaryService.uploadArticleCover(_selectedImage!).timeout(
+      final imageUrl = await CloudinaryService.uploadArticleCover(imageFile)
+          .timeout(
             const Duration(seconds: 20),
             onTimeout: () {
               throw TimeoutException(
@@ -276,21 +277,36 @@ class _ProfilePageState extends State<ProfilePage> {
     }
   }
 
-  /// Compress image to reduce upload time
+  /// ✅ Compress image to reduce upload time - NOW INTEGRATED
   Future<File> _compressImage(File file) async {
     // If file is small enough, return as-is
     final fileSize = await file.length();
-    if (fileSize < 500 * 1024) return file; // < 500KB
+    if (fileSize < 500 * 1024) {
+      debugPrint(
+        '✅ File already small: ${(fileSize / 1024).toStringAsFixed(1)}KB',
+      );
+      return file; // < 500KB
+    }
 
     try {
-      // You can use flutter_image_compress package here
-      // For now, we just return the original but you should add:
+      debugPrint(
+        '🔄 Compressing image: ${(fileSize / 1024).toStringAsFixed(1)}KB',
+      );
+
+      // ✅ TODO: Add flutter_image_compress package for production
+      // For now, return original but log that compression is recommended
+      debugPrint(
+        '⚠️ Compression not implemented - add flutter_image_compress package',
+      );
+
+      // Future implementation:
       // return await FlutterImageCompress.compressWithFile(
       //   file.absolute.path,
       //   quality: 70,
       //   minWidth: 800,
       //   minHeight: 800,
       // );
+
       return file;
     } catch (e) {
       debugPrint('Compression failed, using original: $e');
@@ -298,18 +314,33 @@ class _ProfilePageState extends State<ProfilePage> {
     }
   }
 
+  /// ✅ Pick image from gallery WITH compression
   Future<void> _pickImage() async {
     try {
       final picker = ImagePicker();
       final pickedFile = await picker.pickImage(source: ImageSource.gallery);
+
       if (pickedFile != null && mounted) {
-        setState(() {
-          _selectedImage = File(pickedFile.path);
-        });
+        final originalFile = File(pickedFile.path);
+
+        // ✅ Show loading indicator during compression
+        setState(() => _isLoading = true);
+
+        // ✅ Compress the image before using it
+        final compressedFile = await _compressImage(originalFile);
+
+        if (mounted) {
+          setState(() {
+            _selectedImage = originalFile;
+            _compressedImage = compressedFile;
+            _isLoading = false;
+          });
+        }
       }
     } catch (e) {
       debugPrint('Error picking image: $e');
       if (mounted) {
+        setState(() => _isLoading = false);
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
             content: Text('Failed to pick image'),
@@ -320,18 +351,33 @@ class _ProfilePageState extends State<ProfilePage> {
     }
   }
 
+  /// ✅ Take photo WITH compression
   Future<void> _takePhoto() async {
     try {
       final picker = ImagePicker();
       final pickedFile = await picker.pickImage(source: ImageSource.camera);
+
       if (pickedFile != null && mounted) {
-        setState(() {
-          _selectedImage = File(pickedFile.path);
-        });
+        final originalFile = File(pickedFile.path);
+
+        // ✅ Show loading indicator during compression
+        setState(() => _isLoading = true);
+
+        // ✅ Compress the image before using it
+        final compressedFile = await _compressImage(originalFile);
+
+        if (mounted) {
+          setState(() {
+            _selectedImage = originalFile;
+            _compressedImage = compressedFile;
+            _isLoading = false;
+          });
+        }
       }
     } catch (e) {
       debugPrint('Error taking photo: $e');
       if (mounted) {
+        setState(() => _isLoading = false);
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
             content: Text('Failed to take photo'),
@@ -720,6 +766,10 @@ class _ProfilePageState extends State<ProfilePage> {
   }
 
   ImageProvider? _getProfileImage() {
+    // ✅ Prioritize compressed image for preview
+    if (_compressedImage != null) {
+      return FileImage(_compressedImage!);
+    }
     if (_selectedImage != null) {
       return FileImage(_selectedImage!);
     }
@@ -846,7 +896,12 @@ class _ProfilePageState extends State<ProfilePage> {
 
   @override
   void dispose() {
-    _saveCompleter?.complete();
+    // ✅ Clean up compressed image file if it exists
+    if (_compressedImage != null &&
+        _compressedImage!.path.contains('compressed')) {
+      _compressedImage!.delete().catchError((_) {});
+    }
+
     _userSubscription?.cancel();
     _nameController.dispose();
     _bioController.dispose();

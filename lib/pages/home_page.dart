@@ -3,9 +3,11 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:pixelpost_using_flutter/models/article.dart';
 import 'package:pixelpost_using_flutter/pages/author/write_article_page.dart';
+import 'package:pixelpost_using_flutter/providers/auth_provider.dart';
 import 'package:pixelpost_using_flutter/widgets/home/home_row.dart';
-import 'package:pixelpost_using_flutter/widgets/my_posts_detail_page.dart';
+import 'package:pixelpost_using_flutter/widgets/article_detail_page.dart';
 import 'package:pixelpost_using_flutter/widgets/my_text.dart';
+import 'package:provider/provider.dart';
 
 class HomePage extends StatefulWidget {
   const HomePage({super.key});
@@ -41,14 +43,23 @@ class _HomePageState extends State<HomePage> {
         setState(() {
           try {
             _cachedArticles = snapshot.docs
-                .map((doc) => Article.fromFirestore(doc))
+                .map((doc) {
+                  try {
+                    return Article.fromFirestore(doc);
+                  } catch (e) {
+                    debugPrint('Error parsing article ${doc.id}: $e');
+                    return null;
+                  }
+                })
+                .where((article) => article != null)
+                .cast<Article>()
                 .toList();
             _isLoading = false;
             _errorMessage = null;
           } catch (e) {
             _errorMessage = 'Error loading articles';
             _isLoading = false;
-            debugPrint('Error parsing articles: $e');
+            debugPrint('Error processing articles: $e');
           }
         });
       },
@@ -71,16 +82,6 @@ class _HomePageState extends State<HomePage> {
 
     await _streamSubscription?.cancel();
     _initializeStream();
-
-    await Future.delayed(const Duration(seconds: 5), () {
-      if (!mounted) return;
-      if (_isLoading) {
-        setState(() {
-          _isLoading = false;
-          _errorMessage = 'Loading timeout';
-        });
-      }
-    });
   }
 
   @override
@@ -92,7 +93,6 @@ class _HomePageState extends State<HomePage> {
   @override
   Widget build(BuildContext context) {
     final height = MediaQuery.sizeOf(context).height;
-    final width = MediaQuery.sizeOf(context).width;
 
     return SafeArea(
       child: Scaffold(
@@ -101,12 +101,24 @@ class _HomePageState extends State<HomePage> {
           onRefresh: _refreshArticles,
           child: _buildContent(height),
         ),
-        floatingActionButton: FloatingActionButton.extended(
-          heroTag: 'write_article_fab',
-          onPressed: _navigateToWrite,
-          backgroundColor: const Color.fromARGB(255, 100, 125, 255),
-          icon: const Icon(Icons.add, color: Colors.white),
-          label: const Text("Write", style: TextStyle(color: Colors.white)),
+        floatingActionButton: Consumer<AuthProvider>(
+          builder: (context, authProvider, child) {
+            // ✅ Only show FAB if user is logged in AND is an author
+            if (authProvider.isAuthenticated && authProvider.isAuthor) {
+              return FloatingActionButton.extended(
+                heroTag: 'write_article_fab',
+                onPressed: _navigateToWrite,
+                backgroundColor: const Color.fromARGB(255, 100, 125, 255),
+                icon: const Icon(Icons.add, color: Colors.white),
+                label: const Text(
+                  "Write",
+                  style: TextStyle(color: Colors.white),
+                ),
+              );
+            }
+            // Return empty SizedBox (no FAB) for readers or unauthenticated users
+            return const SizedBox();
+          },
         ),
       ),
     );
@@ -200,7 +212,8 @@ class _HomePageState extends State<HomePage> {
                 height: height * 0.25,
                 width: double.infinity,
                 color: Colors.grey[200],
-                child: article.coverImage != null
+                child:
+                    article.coverImage != null && article.coverImage!.isNotEmpty
                     ? Image.network(
                         article.coverImage!,
                         fit: BoxFit.cover,
@@ -308,7 +321,6 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
-  /// Builds a list item that matches the layout of MyPopularArticle
   Widget _buildArticleListItem(Article article) {
     return Container(
       color: Colors.transparent,
@@ -322,7 +334,8 @@ class _HomePageState extends State<HomePage> {
               width: 80,
               height: 100,
               color: Colors.grey[200],
-              child: article.coverImage != null
+              child:
+                  article.coverImage != null && article.coverImage!.isNotEmpty
                   ? Image.network(
                       article.coverImage!,
                       fit: BoxFit.cover,
@@ -384,32 +397,12 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
-  /// FIXED: Navigation without passing Article to MyPostsDetailPage
   void _navigateToDetail(Article article) {
-    // Store the article data temporarily or use a state management solution
-    // For now, we'll navigate directly and handle data differently
-
-    // Option 1: Use Navigator with data (if you update MyPostsDetailPage)
-    // Navigator.of(context).push(
-    //   MaterialPageRoute(
-    //     builder: (context) => MyPostsDetailPage(article: article),
-    //   ),
-    // );
-
-    // Option 2: Navigate to hardcoded detail page (current implementation)
     Navigator.of(context).push(
       MaterialPageRoute(
-        builder: (context) => MyPostsDetailPage(article: article),
+        builder: (context) => ArticleDetailPage(article: article),
       ),
     );
-
-    // Option 3: Pass data via arguments
-    // Navigator.of(context).push(
-    //   MaterialPageRoute(
-    //     builder: (context) => MyPostsDetailPage(),
-    //     settings: RouteSettings(arguments: article),
-    //   ),
-    // );
   }
 
   void _navigateToWrite() {

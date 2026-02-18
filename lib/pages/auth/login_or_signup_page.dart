@@ -6,11 +6,9 @@ import 'package:pixelpost_using_flutter/widgets/my_text.dart';
 
 class LoginOrSignupPage extends StatelessWidget {
   const LoginOrSignupPage({super.key});
-
   @override
   Widget build(BuildContext context) {
     var size = MediaQuery.of(context).size;
-    var width = size.width;
     var height = size.height;
 
     return SafeArea(

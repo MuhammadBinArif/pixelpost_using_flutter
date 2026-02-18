@@ -106,9 +106,9 @@ class _SavedPageState extends State<SavedPage> {
       final query = _searchQuery.toLowerCase();
       filtered = filtered.where((article) {
         return article.title.toLowerCase().contains(query) ||
-            (article.content?.toLowerCase().contains(query) ?? false) ||
+            article.content.toLowerCase().contains(query) ||
             article.authorName.toLowerCase().contains(query) ||
-            (article.category?.toLowerCase().contains(query) ?? false);
+            article.category.toLowerCase().contains(query);
       }).toList();
     }
 
@@ -426,7 +426,7 @@ class _SavedPageState extends State<SavedPage> {
     // Group articles by category for moodboard display
     final Map<String?, List<Article>> groupedArticles = {};
     for (var article in _filteredArticles) {
-      final category = article.category ?? 'Uncategorized';
+      final category = article.category;
       groupedArticles.putIfAbsent(category, () => []).add(article);
     }
 

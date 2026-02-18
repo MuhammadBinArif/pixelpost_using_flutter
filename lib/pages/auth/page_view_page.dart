@@ -10,18 +10,19 @@ class PageViewPage extends StatefulWidget {
 }
 
 class _PageViewPageState extends State<PageViewPage> {
+  final PageController pageController = PageController(initialPage: 0);
+
+  @override
+  void dispose() {
+    pageController.dispose();
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) {
     var size = MediaQuery.of(context).size;
     var width = size.width;
     var height = size.height;
-
-    final PageController pageController = PageController(initialPage: 0);
-    @override
-    void dispose() {
-      pageController.dispose();
-      super.dispose();
-    }
 
     return Column(
       children: [

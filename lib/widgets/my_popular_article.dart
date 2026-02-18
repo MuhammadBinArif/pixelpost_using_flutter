@@ -4,8 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:pixelpost_using_flutter/models/article.dart';
 import 'package:pixelpost_using_flutter/pages/author/write_article_page.dart';
 import 'package:pixelpost_using_flutter/widgets/home/home_row.dart';
-import 'package:pixelpost_using_flutter/widgets/my_popular_article.dart';
-import 'package:pixelpost_using_flutter/widgets/my_posts_detail_page.dart';
+import 'package:pixelpost_using_flutter/widgets/article_detail_page.dart';
 import 'package:pixelpost_using_flutter/widgets/my_text.dart';
 
 class HomePage extends StatefulWidget {
@@ -391,7 +390,7 @@ class _HomePageState extends State<HomePage> {
   void _navigateToDetail(Article article) {
     Navigator.of(context).push(
       MaterialPageRoute(
-        builder: (context) => MyPostsDetailPage(article: article),
+        builder: (context) => ArticleDetailPage(article: article),
       ),
     );
   }

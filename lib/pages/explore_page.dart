@@ -2,7 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:pixelpost_using_flutter/models/article.dart';
-import 'package:pixelpost_using_flutter/widgets/explore/choice_chip.dart';
+import 'package:pixelpost_using_flutter/widgets/article_detail_page.dart';
 import 'package:pixelpost_using_flutter/widgets/my_text.dart';
 
 class ExplorePage extends StatefulWidget {
@@ -96,6 +96,7 @@ class _ExplorePageState extends State<ExplorePage> {
   /// Apply search and category filters
   /// NOTE: This method calls setState, so ensure it's not called during another setState
   void _applyFilters() {
+    // ✅ Safety check: Ensure widget is still mounted before updating state
     if (!mounted) return;
 
     List<Article> filtered = _allArticles;
@@ -105,20 +106,25 @@ class _ExplorePageState extends State<ExplorePage> {
       final query = _searchQuery.toLowerCase();
       filtered = filtered.where((article) {
         return article.title.toLowerCase().contains(query) ||
-            (article.content?.toLowerCase().contains(query) ?? false) ||
+            article.content.toLowerCase().contains(
+              query,
+            ) || // ✅ Removed ?? false
             article.authorName.toLowerCase().contains(query) ||
-            (article.category?.toLowerCase().contains(query) ?? false);
+            article.category.toLowerCase().contains(
+              query,
+            ); // ✅ Removed ?? false
       }).toList();
     }
 
     // Apply category filter
     if (_selectedCategory != null) {
       filtered = filtered.where((article) {
-        return article.category?.toLowerCase() ==
+        return article.category.toLowerCase() ==
             _selectedCategory!.toLowerCase();
       }).toList();
     }
 
+    // Update UI with filtered results
     setState(() {
       _filteredArticles = filtered;
     });
@@ -159,18 +165,21 @@ class _ExplorePageState extends State<ExplorePage> {
 
   /// Navigate to article detail
   void _navigateToDetail(Article article, BuildContext context) {
-    // Implement your navigation logic here
-    // Example:
-    // Navigator.of(context).push(
-    //   MaterialPageRoute(
-    //     builder: (context) => ArticleDetailPage(article: article),
-    //   ),
-    // );
+    // ✅ Validate article before navigation
+    if (article.id.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Invalid article'),
+          backgroundColor: Colors.red,
+        ),
+      );
+      return;
+    }
 
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text('Opening: ${article.title}'),
-        duration: const Duration(milliseconds: 500),
+    // ✅ Navigate to ArticleDetailPage
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (context) => ArticleDetailPage(article: article),
       ),
     );
   }
@@ -401,9 +410,9 @@ class _ExplorePageState extends State<ExplorePage> {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
       decoration: BoxDecoration(
-        color: color.withOpacity(0.1),
+        color: color.withValues(alpha: 0.1),
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: color.withOpacity(0.3)),
+        border: Border.all(color: color.withValues(alpha: 0.3)),
       ),
       child: Text(
         label,
@@ -450,6 +459,7 @@ class _ExplorePageState extends State<ExplorePage> {
         return Padding(
           padding: const EdgeInsets.only(bottom: 20.0),
           child: GestureDetector(
+            key: ValueKey('article_${article.id}'),
             onTap: () => _navigateToDetail(article, context),
             child: _buildArticleListItem(article),
           ),
@@ -516,38 +526,33 @@ class _ExplorePageState extends State<ExplorePage> {
                   color: Colors.grey,
                 ),
                 const SizedBox(height: 4),
-                if (article.category != null)
-                  Row(
-                    children: [
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 8,
-                          vertical: 2,
-                        ),
-                        decoration: BoxDecoration(
-                          color: Colors.blue[50],
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                        child: Text(
-                          article.category!,
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: Colors.blue[700],
-                            fontWeight: FontWeight.w500,
-                          ),
+                Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 2,
+                      ),
+                      decoration: BoxDecoration(
+                        color: Colors.blue[50],
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Text(
+                        article.category,
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: Colors.blue[700],
+                          fontWeight: FontWeight.w500,
                         ),
                       ),
-                      const Spacer(),
-                      if (article.readTimeMinutes != null)
-                        Text(
-                          '${article.readTimeMinutes} min read',
-                          style: const TextStyle(
-                            fontSize: 12,
-                            color: Colors.grey,
-                          ),
-                        ),
-                    ],
-                  ),
+                    ),
+                    const Spacer(),
+                    Text(
+                      '${article.readTimeMinutes} min read',
+                      style: const TextStyle(fontSize: 12, color: Colors.grey),
+                    ),
+                  ],
+                ),
               ],
             ),
           ),

@@ -159,7 +159,7 @@ class _MyColumnSignupState extends State<MyColumnSignup> {
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
               decoration: BoxDecoration(
                 color: widget.isAuthor
-                    ? primaryColor.withOpacity(0.1)
+                    ? primaryColor.withValues(alpha: 0.1)
                     : Colors.grey.shade200,
                 borderRadius: BorderRadius.circular(30),
               ),

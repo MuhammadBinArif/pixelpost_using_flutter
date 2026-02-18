@@ -490,7 +490,7 @@ class ArticleProvider extends ChangeNotifier {
             .collection('articles')
             .where('status', isEqualTo: 'published')
             .where('title', isGreaterThanOrEqualTo: query)
-            .where('title', isLessThanOrEqualTo: '${query}\uf8ff')
+            .where('title', isLessThanOrEqualTo: '$query\uf8ff')
             .limit(20)
             .get();
 
@@ -529,7 +529,9 @@ class ArticleProvider extends ChangeNotifier {
   void dispose() {
     _isDisposed = true;
     _searchDebounceTimer?.cancel();
-    _viewCountTimers.values.forEach((timer) => timer.cancel());
+    for (var timer in _viewCountTimers.values) {
+      timer.cancel();
+    }
     _viewCountTimers.clear();
     _articlesSubscription?.cancel();
     _myArticlesSubscription?.cancel();

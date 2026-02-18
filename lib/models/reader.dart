@@ -174,6 +174,7 @@ class Reader extends User {
     return copyWith(followingAuthorIds: following);
   }
 
+  @override
   Reader copyWith({
     String? name,
     String? email,

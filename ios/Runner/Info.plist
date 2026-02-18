@@ -2,6 +2,7 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<!-- ✅ App Identity -->
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
@@ -22,6 +23,8 @@
 	<string>????</string>
 	<key>CFBundleVersion</key>
 	<string>$(FLUTTER_BUILD_NUMBER)</string>
+	
+	<!-- ✅ iOS Requirements -->
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>UILaunchStoryboardName</key>
@@ -46,19 +49,63 @@
 	<key>UIApplicationSupportsIndirectInputEvents</key>
 	<true/>
 	
-	<!-- ADD THESE PERMISSIONS FOR IMAGE PICKER -->
+	<!-- ✅ CAMERA PERMISSION (Required for image_picker) -->
 	<key>NSCameraUsageDescription</key>
-	<string>This app needs camera access to take photos for your blog posts</string>
+	<string>PixelPost needs camera access to take photos for your blog posts. Your photos are only used when you choose to upload them.</string>
 	
+	<!-- ✅ PHOTO LIBRARY PERMISSION (Required for image_picker - iOS 11+) -->
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>This app needs access to your photo library to select images for blog posts</string>
+	<string>PixelPost needs access to your photo library to select images for your blog posts. We only access photos you explicitly choose.</string>
 	
+	<!-- ✅ PHOTO LIBRARY ADDITIONS (Required if saving images) -->
 	<key>NSPhotoLibraryAddUsageDescription</key>
-	<string>This app needs permission to save photos to your library</string>
+	<string>PixelPost needs permission to save images to your photo library when you download or export content.</string>
 	
-	<!-- Optional: If you plan to record video with audio -->
+	<!-- ✅ MICROPHONE PERMISSION (Optional - for video recording) -->
 	<key>NSMicrophoneUsageDescription</key>
-	<string>This app needs microphone access for video recording</string>
+	<string>PixelPost needs microphone access for recording videos with audio for your blog posts.</string>
+	
+	<!-- ✅ LOCAL NETWORK PERMISSION (iOS 14+ - for local development) -->
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>PixelPost needs local network access for development and debugging purposes.</string>
+	
+	<!-- ✅ BACKGROUND MODES (Optional - for background uploads) -->
+	<!-- Uncomment if you need background upload functionality -->
+	<!--
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>fetch</string>
+		<string>remote-notification</string>
+		<string>processing</string>
+	</array>
+	-->
+	
+	<!-- ✅ APP TRANSPORT SECURITY (For HTTP/HTTPS connections) -->
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<!-- Allow HTTPS connections (required for Cloudinary) -->
+		<key>NSAllowsArbitraryLoads</key>
+		<false/>
+		<!-- If you need to allow specific HTTP domains during development -->
+		<!--
+		<key>NSExceptionDomains</key>
+		<dict>
+			<key>your-development-server.com</key>
+			<dict>
+				<key>NSExceptionAllowsInsecureHTTPLoads</key>
+				<true/>
+				<key>NSIncludesSubdomains</key>
+				<true/>
+			</dict>
+		</dict>
+		-->
+	</dict>
+	
+	<!-- ✅ FILE ACCESS (iOS 14+ - for document picker) -->
+	<key>LSSupportsOpeningDocumentsInPlace</key>
+	<true/>
+	<key>UIFileSharingEnabled</key>
+	<true/>
 	
 </dict>
 </plist>

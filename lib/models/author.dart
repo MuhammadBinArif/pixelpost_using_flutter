@@ -139,6 +139,7 @@ class Author extends User {
   Author incrementFollowers() => copyWith(followerCount: followerCount + 1);
 
   /// Creates modified copy.
+  @override
   Author copyWith({
     String? name,
     String? email,

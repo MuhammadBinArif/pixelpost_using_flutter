@@ -1,7 +1,8 @@
+// lib/widgets/image_picker_screen.dart
 import 'package:flutter/material.dart';
+import 'package:pixelpost_using_flutter/pages/author/image_helper.dart';
 import 'package:pixelpost_using_flutter/services/cloudinary/cloudinary_service.dart';
 import 'dart:io';
-import 'image_helper.dart';
 
 class ImagePickerScreen extends StatefulWidget {
   final void Function(String? imageUrl)? onImageUploaded;
@@ -25,7 +26,47 @@ class _ImagePickerScreenState extends State<ImagePickerScreen> {
   bool isUploading = false;
   String? errorMessage;
 
-  // Process image AFTER dialog is closed
+  @override
+  void initState() {
+    super.initState();
+    // ✅ Request permissions on init
+    _requestPermissions();
+  }
+
+  Future<void> _requestPermissions() async {
+    final granted = await ImageHelper.requestPermissions();
+    if (!granted && mounted) {
+      _showPermissionDeniedDialog();
+    }
+  }
+
+  void _showPermissionDeniedDialog() {
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (context) => AlertDialog(
+        title: const Text('Permission Required'),
+        content: const Text(
+          'Camera and gallery access is needed to upload images. '
+          'Please enable permissions in app settings.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            onPressed: () async {
+              Navigator.pop(context);
+              await ImageHelper.openAppSettings();
+            },
+            child: const Text('Open Settings'),
+          ),
+        ],
+      ),
+    );
+  }
+
   Future<void> _processImage(File imageFile) async {
     if (!mounted) return;
 
@@ -35,14 +76,13 @@ class _ImagePickerScreenState extends State<ImagePickerScreen> {
       errorMessage = null;
     });
 
-    // Notify parent with File first
     widget.onImageSelected?.call(imageFile);
 
     if (widget.autoUpload) {
       try {
         final url = await CloudinaryService.uploadArticleCover(imageFile);
 
-        if (!mounted) return; // Check mounted after async operation
+        if (!mounted) return;
 
         setState(() {
           isUploading = false;
@@ -69,13 +109,20 @@ class _ImagePickerScreenState extends State<ImagePickerScreen> {
 
   Future<void> _pickImageFromCamera() async {
     try {
-      // Close dialog FIRST before async operation
       Navigator.of(context).pop();
+
+      // ✅ Check if permanently denied
+      if (await ImageHelper.isPermissionPermanentlyDenied()) {
+        _showPermissionDeniedDialog();
+        return;
+      }
 
       final image = await ImageHelper.pickImageFromCamera();
 
       if (image != null && mounted) {
         await _processImage(image);
+      } else if (mounted) {
+        _showError("Failed to capture image. Please check permissions.");
       }
     } catch (e) {
       if (mounted) _showError("Camera error: $e");
@@ -84,13 +131,20 @@ class _ImagePickerScreenState extends State<ImagePickerScreen> {
 
   Future<void> _pickImageFromGallery() async {
     try {
-      // Close dialog FIRST before async operation
       Navigator.of(context).pop();
+
+      // ✅ Check if permanently denied
+      if (await ImageHelper.isPermissionPermanentlyDenied()) {
+        _showPermissionDeniedDialog();
+        return;
+      }
 
       final image = await ImageHelper.pickImageFromGallery();
 
       if (image != null && mounted) {
         await _processImage(image);
+      } else if (mounted) {
+        _showError("Failed to select image. Please check permissions.");
       }
     } catch (e) {
       if (mounted) _showError("Gallery error: $e");
@@ -99,54 +153,45 @@ class _ImagePickerScreenState extends State<ImagePickerScreen> {
 
   void _showError(String msg) {
     setState(() => errorMessage = msg);
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(backgroundColor: Colors.red, content: Text(msg)));
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        backgroundColor: Colors.red,
+        content: Text(msg),
+        duration: const Duration(seconds: 4),
+      ),
+    );
   }
 
   void _showImagePickerDialog() {
     showDialog(
       context: context,
-      barrierDismissible: false, // Prevent closing while picking
+      barrierDismissible: true,
       builder: (dialogContext) => AlertDialog(
-        title: Text(
-          'Pick an image',
-          style: TextStyle(
-            color: Colors.black,
-            //  const Color.fromARGB(255, 100, 125, 255),
-            // const Color.fromARGB(255, 32, 73, 70),
-          ),
-        ),
-        content: Text(
-          'Pick image to show in your blog post.',
-          style: TextStyle(
-            color: Colors.black,
-            //  const Color.fromARGB(255, 100, 125, 255),
-            // const Color.fromARGB(255, 32, 73, 70),
-          ),
-        ),
-        backgroundColor: const Color(0xFFd9d9d9),
+        title: const Text('Pick an image'),
+        content: const Text('Select image source for your blog post.'),
+        backgroundColor: Colors.white,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(15)),
         actions: [
-          ElevatedButton(
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton.icon(
             onPressed: _pickImageFromCamera,
+            icon: const Icon(Icons.camera_alt),
+            label: const Text('Camera'),
             style: ElevatedButton.styleFrom(
-              backgroundColor: const Color.fromARGB(255, 100, 125, 255),
-              //  const Color.fromARGB(255, 32, 73, 70),
-            ),
-            child: Text(
-              "Camera",
-              style: TextStyle(color: const Color(0xFFffffff)),
+              backgroundColor: Colors.blue,
+              foregroundColor: Colors.white,
             ),
           ),
-          ElevatedButton(
+          ElevatedButton.icon(
             onPressed: _pickImageFromGallery,
+            icon: const Icon(Icons.photo_library),
+            label: const Text('Gallery'),
             style: ElevatedButton.styleFrom(
-              backgroundColor: const Color.fromARGB(255, 100, 125, 255),
-              // const Color.fromARGB(255, 32, 73, 70),
-            ),
-            child: Text(
-              "Gallery",
-              style: TextStyle(color: const Color(0xFFffffff)),
+              backgroundColor: Colors.blue,
+              foregroundColor: Colors.white,
             ),
           ),
         ],
@@ -166,10 +211,9 @@ class _ImagePickerScreenState extends State<ImagePickerScreen> {
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(10),
         color: selectedImage != null ? Colors.transparent : Colors.white,
-        // const Color(0xFFd9d9d9),
         border: selectedImage != null
             ? null
-            : Border.all(color: Color(0xFF606c38)),
+            : Border.all(color: const Color(0xFF606c38)),
       ),
       child: ClipRRect(
         borderRadius: BorderRadius.circular(10),
@@ -179,7 +223,6 @@ class _ImagePickerScreenState extends State<ImagePickerScreen> {
   }
 
   Widget _buildContent() {
-    // Show uploading state
     if (isUploading) {
       return Container(
         color: Colors.black54,
@@ -187,40 +230,36 @@ class _ImagePickerScreenState extends State<ImagePickerScreen> {
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              CircularProgressIndicator(
-                color: const Color.fromARGB(255, 100, 125, 255),
-                //  Color(0xFF606c38),
-              ),
-              SizedBox(height: 10),
-              Text("Uploading...", style: TextStyle(color: Colors.white)),
+              const CircularProgressIndicator(color: Colors.white),
+              const SizedBox(height: 10),
+              const Text("Uploading...", style: TextStyle(color: Colors.white)),
             ],
           ),
         ),
       );
     }
 
-    // Show error state (no image selected yet)
     if (errorMessage != null && selectedImage == null) {
       return Center(
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(Icons.error, color: Colors.red, size: 40),
-            SizedBox(height: 8),
+            const Icon(Icons.error, color: Colors.red, size: 40),
+            const SizedBox(height: 8),
             Text(
               errorMessage!,
-              style: TextStyle(color: Colors.red, fontSize: 12),
+              style: const TextStyle(color: Colors.red, fontSize: 12),
+              textAlign: TextAlign.center,
             ),
             TextButton(
               onPressed: _showImagePickerDialog,
-              child: Text("Try Again"),
+              child: const Text("Try Again"),
             ),
           ],
         ),
       );
     }
 
-    // Show selected image
     if (selectedImage != null) {
       return Stack(
         fit: StackFit.expand,
@@ -229,7 +268,7 @@ class _ImagePickerScreenState extends State<ImagePickerScreen> {
             selectedImage!,
             fit: BoxFit.cover,
             errorBuilder: (context, error, stackTrace) {
-              return Column(
+              return const Column(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
                   Icon(Icons.error, color: Colors.red, size: 40),
@@ -237,45 +276,33 @@ class _ImagePickerScreenState extends State<ImagePickerScreen> {
                     "Failed to load image",
                     style: TextStyle(color: Colors.red),
                   ),
-                  TextButton(
-                    onPressed: _showImagePickerDialog,
-                    child: Text("Select Different Image"),
-                  ),
                 ],
               );
             },
           ),
-          // Success checkmark and change button
           Positioned(
             top: 5,
             right: 5,
             child: Row(
               children: [
                 if (uploadedImageUrl != null)
-                  Container(
-                    padding: EdgeInsets.all(4),
-                    decoration: BoxDecoration(
-                      color: Colors.green,
-                      shape: BoxShape.circle,
-                    ),
+                  const CircleAvatar(
+                    backgroundColor: Colors.green,
+                    radius: 12,
                     child: Icon(Icons.check, color: Colors.white, size: 16),
                   ),
-                SizedBox(width: 5),
+                const SizedBox(width: 5),
                 GestureDetector(
                   onTap: _showImagePickerDialog,
-                  child: Container(
-                    padding: EdgeInsets.all(8),
-                    decoration: BoxDecoration(
-                      color: Colors.black54,
-                      shape: BoxShape.circle,
-                    ),
-                    child: Icon(Icons.edit, color: Colors.white, size: 20),
+                  child: const CircleAvatar(
+                    backgroundColor: Colors.black54,
+                    radius: 16,
+                    child: Icon(Icons.edit, color: Colors.white, size: 18),
                   ),
                 ),
               ],
             ),
           ),
-          // Retry button if upload failed
           if (errorMessage != null)
             Center(
               child: GestureDetector(
@@ -283,12 +310,12 @@ class _ImagePickerScreenState extends State<ImagePickerScreen> {
                     ? _processImage(selectedImage!)
                     : null,
                 child: Container(
-                  padding: EdgeInsets.all(12),
+                  padding: const EdgeInsets.all(12),
                   decoration: BoxDecoration(
                     color: Colors.red,
                     borderRadius: BorderRadius.circular(8),
                   ),
-                  child: Text(
+                  child: const Text(
                     "Retry Upload",
                     style: TextStyle(
                       color: Colors.white,
@@ -302,17 +329,15 @@ class _ImagePickerScreenState extends State<ImagePickerScreen> {
       );
     }
 
-    // Empty state
     return Center(
       child: TextButton(
         onPressed: _showImagePickerDialog,
-        child: Text(
+        child: const Text(
           "Click here to add an image",
           style: TextStyle(
-            fontSize: 20,
-            fontWeight: FontWeight.w700,
-            color: const Color.fromARGB(255, 100, 125, 255),
-            // const Color.fromARGB(255, 32, 73, 70),
+            fontSize: 16,
+            fontWeight: FontWeight.w600,
+            color: Colors.blue,
           ),
         ),
       ),

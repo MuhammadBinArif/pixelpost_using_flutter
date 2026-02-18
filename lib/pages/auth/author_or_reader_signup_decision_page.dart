@@ -46,7 +46,7 @@ class AuthorOrReaderSignupDecisionPage extends StatelessWidget {
                           100,
                           125,
                           255,
-                        ).withOpacity(0.15),
+                        ).withValues(alpha: 0.15),
                         blurRadius: 20,
                         spreadRadius: 5,
                       ),
@@ -136,17 +136,17 @@ class AuthorOrReaderSignupDecisionPage extends StatelessWidget {
       child: InkWell(
         onTap: () => _showSignupBottomSheet(context, isAuthor: isAuthor),
         borderRadius: BorderRadius.circular(24),
-        splashColor: color.withOpacity(0.1),
+        splashColor: color.withValues(alpha: 0.1),
         highlightColor: Colors.transparent,
         child: Container(
           padding: const EdgeInsets.all(24),
           decoration: BoxDecoration(
             color: Colors.white,
             borderRadius: BorderRadius.circular(24),
-            border: Border.all(color: color.withOpacity(0.1)),
+            border: Border.all(color: color.withValues(alpha: 0.1)),
             boxShadow: [
               BoxShadow(
-                color: color.withOpacity(0.08),
+                color: color.withValues(alpha: 0.08),
                 blurRadius: 20,
                 offset: const Offset(0, 10),
               ),
@@ -158,7 +158,7 @@ class AuthorOrReaderSignupDecisionPage extends StatelessWidget {
               Container(
                 padding: const EdgeInsets.all(16),
                 decoration: BoxDecoration(
-                  color: color.withOpacity(0.1),
+                  color: color.withValues(alpha: 0.1),
                   borderRadius: BorderRadius.circular(16),
                 ),
                 child: Icon(icon, size: 28, color: color),
@@ -190,7 +190,7 @@ class AuthorOrReaderSignupDecisionPage extends StatelessWidget {
               Icon(
                 Icons.arrow_forward_ios,
                 size: 16,
-                color: color.withOpacity(0.5),
+                color: color.withValues(alpha: 0.5),
               ),
             ],
           ),

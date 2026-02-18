@@ -156,17 +156,6 @@ class _WriteArticlePageState extends State<WriteArticlePage> {
     );
   }
 
-  void _clearForm() {
-    _titleController.clear();
-    _contentController.clear();
-    _tagController.clear();
-    setState(() {
-      _coverImageURL = null;
-      _isDirty = false;
-      _selectedCategory = 'Technology';
-    });
-  }
-
   Future<bool> _onWillPop() async {
     if (!_isDirty) return true;
     return await showDialog<bool>(
@@ -233,7 +222,7 @@ class _WriteArticlePageState extends State<WriteArticlePage> {
         body: AnimatedPadding(
           duration: const Duration(milliseconds: 300),
           padding: EdgeInsets.only(
-            bottom: MediaQuery.of(context).viewInsets.bottom,
+            bottom: MediaQuery.of(context).size.height * 0.001,
           ),
           child: SingleChildScrollView(
             physics: const AlwaysScrollableScrollPhysics(),
@@ -291,8 +280,9 @@ class _WriteArticlePageState extends State<WriteArticlePage> {
                     labelText: 'Title',
                     // REMOVED: textInputAction (not supported by MyFormField)
                     validator: (v) {
-                      if (v == null || v.trim().isEmpty)
+                      if (v == null || v.trim().isEmpty) {
                         return "Title required";
+                      }
                       if (v.length < 5) return "Min 5 characters";
                       if (v.length > 100) return "Max 100 characters";
                       return null;
@@ -310,8 +300,9 @@ class _WriteArticlePageState extends State<WriteArticlePage> {
                     maxLines: 10,
                     // REMOVED: textInputAction (not supported by MyFormField)
                     validator: (v) {
-                      if (v == null || v.trim().isEmpty)
+                      if (v == null || v.trim().isEmpty) {
                         return "Content required";
+                      }
                       if (v.length < 50) return "Min 50 characters";
                       return null;
                     },

@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
 import 'package:pixelpost_using_flutter/models/author.dart';
 import 'package:pixelpost_using_flutter/models/user.dart' as UserModels;
 import 'package:pixelpost_using_flutter/models/reader.dart';
@@ -23,6 +23,12 @@ class AuthProvider extends ChangeNotifier {
   bool get isAuthor => _userRole == UserModels.UserRole.author;
   bool get isReader => _userRole == UserModels.UserRole.reader;
 
+  // 🔥 NEW: Initialize method for main.dart
+  Future<void> initialize() async {
+    listenToAuthState();
+    await checkAuthStatus();
+  }
+
   /// Login with email/password
   Future<bool> login(String email, String password) async {
     _setLoading(true);
@@ -34,7 +40,6 @@ class AuthProvider extends ChangeNotifier {
         password: password,
       );
 
-      // Check verification status
       final isVerified = await _authService.isUserVerified();
       if (!isVerified) {
         throw AuthService.AuthException(
@@ -42,7 +47,6 @@ class AuthProvider extends ChangeNotifier {
         );
       }
 
-      // Load user data with null safety
       final role = await _authService.getUserRole(user.uid);
       final userData = await _authService.getUserData(user.uid);
 
@@ -50,7 +54,6 @@ class AuthProvider extends ChangeNotifier {
         throw AuthService.AuthException('User data not found');
       }
 
-      // CRITICAL FIX: Pass documentId to fromMap
       _currentUser = role == AuthService.UserRole.author
           ? Author.fromMap(userData, documentId: user.uid)
           : Reader.fromMap(userData, documentId: user.uid);
@@ -125,7 +128,6 @@ class AuthProvider extends ChangeNotifier {
             return;
           }
 
-          // CRITICAL FIX: Pass documentId
           _currentUser = role == AuthService.UserRole.author
               ? Author.fromMap(userData, documentId: user.uid)
               : Reader.fromMap(userData, documentId: user.uid);
@@ -170,16 +172,13 @@ class AuthProvider extends ChangeNotifier {
         return;
       }
 
-      // CRITICAL FIX: Pass documentId
-      if (role == AuthService.UserRole.author) {
-        _currentUser = Author.fromMap(userData, documentId: currentUser.uid);
-      } else {
-        _currentUser = Reader.fromMap(userData, documentId: currentUser.uid);
-      }
+      _currentUser = role == AuthService.UserRole.author
+          ? Author.fromMap(userData, documentId: currentUser.uid)
+          : Reader.fromMap(userData, documentId: currentUser.uid);
 
       _userRole = _convertUserRole(role);
     } catch (e) {
-      _errorMessage = e is AuthService.AuthException ? e.message : e.toString();
+      _handleError(e);
       _clearUser();
     } finally {
       _setLoading(false);
@@ -192,8 +191,7 @@ class AuthProvider extends ChangeNotifier {
       await _authService.signOut();
       _clearUser();
     } catch (e) {
-      _errorMessage = e is AuthService.AuthException ? e.message : e.toString();
-      notifyListeners();
+      _handleError(AuthService.AuthException('Sign-out failed'));
     }
   }
 
@@ -204,12 +202,10 @@ class AuthProvider extends ChangeNotifier {
     _setLoading(true);
 
     try {
-      // Update Auth display name
       if (name != null) {
         await _authService.currentUser?.updateDisplayName(name);
       }
 
-      // Prepare updates
       final updates = <String, dynamic>{};
       if (name != null) updates['name'] = name;
       if (profileImage != null) updates['profileImage'] = profileImage;
@@ -219,7 +215,6 @@ class AuthProvider extends ChangeNotifier {
         return;
       }
 
-      // Update both collections
       final batch = _authService.firestore.batch();
       final uid = _currentUser!.id;
 
@@ -242,7 +237,6 @@ class AuthProvider extends ChangeNotifier {
 
       await batch.commit();
 
-      // Update local state
       _updateLocalUser(name: name, profileImage: profileImage);
       _setLoading(false);
     } catch (e) {
@@ -251,7 +245,6 @@ class AuthProvider extends ChangeNotifier {
   }
 
   // PRIVATE HELPERS
-
   void _setLoading(bool value) {
     _isLoading = value;
     notifyListeners();
