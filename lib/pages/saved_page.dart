@@ -1,10 +1,13 @@
+// lib/pages/saved_page.dart
 import 'dart:async';
+import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_auth/firebase_auth.dart' hide User;
 import 'package:pixelpost_using_flutter/models/article.dart';
-import 'package:pixelpost_using_flutter/widgets/my_moodboard_image.dart';
+import 'package:pixelpost_using_flutter/widgets/article_detail_page.dart';
 import 'package:pixelpost_using_flutter/widgets/my_text.dart';
+import 'package:pixelpost_using_flutter/utils/animations/page_animations.dart';
 
 class SavedPage extends StatefulWidget {
   const SavedPage({super.key});
@@ -14,8 +17,10 @@ class SavedPage extends StatefulWidget {
 }
 
 class _SavedPageState extends State<SavedPage> {
-  StreamSubscription<QuerySnapshot>? _streamSubscription;
+  // ✅ Animation methods are now static - no instance needed
+  // final _animations = PageAnimations.instance; // ❌ Remove this
 
+  StreamSubscription<DocumentSnapshot>? _userSubscription;
   List<Article> _savedArticles = [];
   List<Article> _filteredArticles = [];
   bool _isLoading = true;
@@ -24,13 +29,50 @@ class _SavedPageState extends State<SavedPage> {
   bool _isGridView = true;
   final String? _userId = FirebaseAuth.instance.currentUser?.uid;
 
+  // ✅ AnimatedList key for smooth item animations
+  final GlobalKey<AnimatedListState> _listKey = GlobalKey<AnimatedListState>();
+
+  // Add to _SavedPageState class
+  StreamSubscription<List<ConnectivityResult>>? _connectivitySubscription;
+
   @override
   void initState() {
     super.initState();
     _initializeStream();
+
+    // ✅ Listen for connectivity changes
+    _connectivitySubscription = Connectivity().onConnectivityChanged.listen((
+      List<ConnectivityResult> results,
+    ) {
+      final hasInternet = !results.contains(ConnectivityResult.none);
+
+      if (hasInternet &&
+          _errorMessage?.contains('internet') == true &&
+          mounted) {
+        debugPrint('🔍 [NETWORK] Connection restored, retrying...');
+        setState(() {
+          _isLoading = true;
+          _errorMessage = null;
+        });
+        _initializeStream();
+      }
+    });
   }
 
-  void _initializeStream() {
+  /// ✅ Fetch user's bookmarked article IDs, then fetch those articles
+  /// ✅ Fetch user's bookmarked article IDs, then fetch those articles
+  void _initializeStream() async {
+    // ✅ Made async
+    // ✅ Check internet connection FIRST
+    final hasInternet = await _checkInternetConnection();
+    if (!hasInternet) {
+      setState(() {
+        _errorMessage = 'No internet connection. Please check your network.';
+        _isLoading = false;
+      });
+      return;
+    }
+
     if (_userId == null) {
       setState(() {
         _errorMessage = 'Please sign in to view saved stories';
@@ -39,69 +81,135 @@ class _SavedPageState extends State<SavedPage> {
       return;
     }
 
-    // FIX: Use correct Firestore path based on your structure
-    // Assuming you have a 'savedArticles' collection or subcollection
-    final stream = FirebaseFirestore.instance
-        .collection('articles') // Main articles collection
-        .where(
-          'savedBy',
-          arrayContains: _userId,
-        ) // If you store saved users in array
-        .orderBy('uploadedTime', descending: true)
-        .snapshots();
+    debugPrint('🔍 [SAVED] Initializing stream for user: $_userId');
 
-    // OR if you have a separate saved articles subcollection:
-    // final stream = FirebaseFirestore.instance
-    //     .collection('users')
-    //     .doc(_userId)
-    //     .collection('savedArticles')
-    //     .orderBy('savedAt', descending: true)
-    //     .snapshots()
-    //     .asyncMap((snapshot) async {
-    //       // Fetch actual articles from saved references
-    //       final articles = await Future.wait(snapshot.docs.map((doc) async {
-    //         final articleId = doc.id; // or doc.data()['articleId']
-    //         final articleDoc = await FirebaseFirestore.instance
-    //             .collection('articles')
-    //             .doc(articleId)
-    //             .get();
-    //         return Article.fromFirestore(articleDoc);
-    //       }));
-    //       return articles;
-    //     });
+    _userSubscription = FirebaseFirestore.instance
+        .collection('users')
+        .doc(_userId)
+        .snapshots()
+        .listen(
+          (userSnap) async {
+            if (!mounted) return;
 
-    _streamSubscription = stream.listen(
-      (snapshot) {
-        if (!mounted) return;
+            try {
+              if (!userSnap.exists) {
+                debugPrint('⚠️ [SAVED] User document not found');
+                setState(() {
+                  _savedArticles = [];
+                  _filteredArticles = [];
+                  _isLoading = false;
+                });
+                return;
+              }
+
+              final userData = userSnap.data()!;
+
+              // ✅ Get bookmarked article IDs from user document
+              List<String> bookmarkedIds = List<String>.from(
+                userData['bookmarkedArticleIds'] ?? [],
+              );
+
+              debugPrint('🔍 [SAVED] Bookmarked article IDs: $bookmarkedIds');
+
+              if (bookmarkedIds.isEmpty) {
+                setState(() {
+                  _savedArticles = [];
+                  _filteredArticles = [];
+                  _isLoading = false;
+                  _errorMessage = null;
+                });
+                return;
+              }
+
+              // ✅ Fetch the actual articles from articles collection
+              await _fetchBookmarkedArticles(bookmarkedIds);
+            } catch (e, stackTrace) {
+              debugPrint('❌ [SAVED] Error loading user: $e\n$stackTrace');
+              if (mounted) {
+                setState(() {
+                  _errorMessage = 'Error loading saved stories';
+                  _isLoading = false;
+                });
+              }
+            }
+          },
+          onError: (error) {
+            debugPrint('❌ [SAVED] User stream error: $error');
+            if (mounted) {
+              setState(() {
+                _errorMessage = _getReadableError(error);
+                _isLoading = false;
+              });
+            }
+          },
+        );
+  }
+
+  /// ✅ Fetch articles by their IDs from articles collection
+  /// ✅ Fetch articles without requiring composite index
+  Future<void> _fetchBookmarkedArticles(List<String> articleIds) async {
+    try {
+      debugPrint('🔍 [SAVED] Fetching ${articleIds.length} articles...');
+
+      if (articleIds.isEmpty) {
         setState(() {
-          try {
-            _savedArticles = snapshot.docs
-                .map((doc) => Article.fromFirestore(doc))
-                .toList();
-            _applyFilters();
-            _isLoading = false;
-            _errorMessage = null;
-          } catch (e) {
-            _errorMessage = 'Error loading saved stories';
-            _isLoading = false;
-            debugPrint('Error parsing saved articles: $e');
-          }
-        });
-      },
-      onError: (error) {
-        if (!mounted) return;
-        setState(() {
-          _errorMessage = _getReadableError(error);
+          _savedArticles = [];
+          _filteredArticles = [];
           _isLoading = false;
         });
-      },
-    );
+        return;
+      }
+
+      final allArticles = <Article>[];
+
+      // ✅ Fetch each article individually (no index needed)
+      for (final articleId in articleIds) {
+        try {
+          final doc = await FirebaseFirestore.instance
+              .collection('articles')
+              .doc(articleId)
+              .get();
+
+          if (doc.exists) {
+            final article = Article.fromMap(doc.data()!, documentId: doc.id);
+
+            // ✅ Only add published articles
+            if (article.isPublished) {
+              allArticles.add(article);
+            }
+          }
+        } catch (e) {
+          debugPrint('❌ Error fetching article $articleId: $e');
+        }
+      }
+
+      // ✅ Sort by uploadedTime (newest first)
+      allArticles.sort((a, b) => b.uploadedTime.compareTo(a.uploadedTime));
+
+      debugPrint('✅ [SAVED] Loaded ${allArticles.length} articles');
+
+      if (mounted) {
+        setState(() {
+          _savedArticles = allArticles;
+          _applyFilters();
+          _isLoading = false;
+          _errorMessage = null;
+        });
+      }
+    } catch (e, stackTrace) {
+      debugPrint('❌ [SAVED] Error fetching articles: $e\n$stackTrace');
+      if (mounted) {
+        setState(() {
+          _errorMessage = 'Failed to load articles';
+          _isLoading = false;
+        });
+      }
+    }
   }
 
   void _applyFilters() {
     List<Article> filtered = _savedArticles;
 
-    // Apply search filter
     if (_searchQuery.isNotEmpty) {
       final query = _searchQuery.toLowerCase();
       filtered = filtered.where((article) {
@@ -131,46 +239,110 @@ class _SavedPageState extends State<SavedPage> {
     _applyFilters();
   }
 
-  Future<void> _unsaveArticle(String articleId) async {
+  /// ✅ Check if device has internet connection
+  Future<bool> _checkInternetConnection() async {
     try {
-      // FIX: Update your Firestore structure accordingly
-      await FirebaseFirestore.instance
+      final connectivityResult = await Connectivity().checkConnectivity();
+      final hasInternet = connectivityResult != ConnectivityResult.none;
+
+      debugPrint('🔍 [NETWORK] Internet connection: $hasInternet');
+      return hasInternet;
+    } catch (e) {
+      debugPrint('❌ [NETWORK] Error checking connection: $e');
+      return false;
+    }
+  }
+
+  /// ✅ Unsave article - Updates BOTH article and user document
+  Future<void> _unsaveArticle(String articleId) async {
+    if (_userId == null) return;
+
+    try {
+      debugPrint('🔍 [UNSAVE] Removing article: $articleId');
+
+      // ✅ Step 1: Get current article to decrement favouriteCount
+      final articleDoc = await FirebaseFirestore.instance
           .collection('articles')
           .doc(articleId)
-          .update({
-            'savedBy': FieldValue.arrayRemove([_userId]),
-          });
+          .get();
+
+      if (articleDoc.exists) {
+        final article = Article.fromMap(
+          articleDoc.data()!,
+          documentId: articleDoc.id,
+        );
+
+        // ✅ Decrement favouriteCount safely
+        final newCount = (article.favouriteCount - 1)
+            .clamp(0, double.infinity)
+            .toInt();
+
+        await FirebaseFirestore.instance
+            .collection('articles')
+            .doc(articleId)
+            .update({'favouriteCount': newCount});
+
+        debugPrint('✅ [UNSAVE] Article favouriteCount updated: $newCount');
+      }
+
+      // ✅ Step 2: Remove from user's bookmarkedArticleIds
+      final userRef = FirebaseFirestore.instance
+          .collection('users')
+          .doc(_userId);
+
+      await userRef.update({
+        'bookmarkedArticleIds': FieldValue.arrayRemove([articleId]),
+      });
+
+      debugPrint('✅ [UNSAVE] Removed from user bookmarks');
 
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
             content: Text('Removed from saved'),
             duration: Duration(seconds: 2),
+            backgroundColor: Colors.green,
           ),
         );
       }
-    } catch (e) {
+    } catch (e, stackTrace) {
+      debugPrint('❌ [UNSAVE] Error: $e\n$stackTrace');
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Failed to remove article')),
+          const SnackBar(
+            content: Text('Failed to remove article'),
+            backgroundColor: Colors.red,
+          ),
         );
       }
     }
   }
 
+  /// ✅ Navigate to article detail page with animation
   void _navigateToDetail(Article article) {
-    // Replace with your actual navigation
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text('Opening: ${article.title}'),
-        duration: const Duration(milliseconds: 500),
+    Navigator.push(
+      context,
+      PageAnimations.createSlideFadeRoute(
+        // ✅ Static call - works!
+        ArticleDetailPage(article: article),
       ),
+    );
+  }
+
+  /// ✅ Show animated unsave confirmation
+  Future<bool> _showUnsaveConfirmation() async {
+    return await PageAnimations.showUnsaveConfirmation(
+      // ✅ Static call
+      context: context,
+      title: 'Remove from saved?',
+      content: 'This will unsave the article.',
     );
   }
 
   @override
   void dispose() {
-    _streamSubscription?.cancel();
+    _userSubscription?.cancel();
+    _connectivitySubscription?.cancel(); // ✅ Cancel connectivity listener
     super.dispose();
   }
 
@@ -189,8 +361,14 @@ class _SavedPageState extends State<SavedPage> {
   }
 
   Widget _buildContent(double width, double height, BuildContext context) {
+    // In build method:
     if (_isLoading && _savedArticles.isEmpty) {
-      return _buildLoadingState(height);
+      return PageAnimations.createLoadingState(
+        // ✅ Static call with context
+        context: context,
+        message: 'Loading your collection...',
+        topSpacing: 0.3,
+      );
     }
 
     if (_errorMessage != null && _savedArticles.isEmpty) {
@@ -209,7 +387,15 @@ class _SavedPageState extends State<SavedPage> {
           children: [
             _buildHeader(),
             SizedBox(height: height * 0.015),
-            _buildSearchBar(width),
+            // ✅ Animated search bar - ✅ STATIC CALLS
+            PageAnimations.animateContainer(
+              duration: PageAnimations.microDuration,
+              child: _buildSearchBar(width),
+              boxShadow: _searchQuery.isNotEmpty
+                  ? PageAnimations.cardShadow
+                  : null,
+              borderRadius: PageAnimations.cardBorderRadius,
+            ),
             SizedBox(height: height * 0.02),
             _buildViewToggle(width),
             SizedBox(height: height * 0.02),
@@ -224,19 +410,7 @@ class _SavedPageState extends State<SavedPage> {
     );
   }
 
-  Widget _buildLoadingState(double height) {
-    return Center(
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          SizedBox(height: height * 0.3),
-          const CircularProgressIndicator(),
-          const SizedBox(height: 16),
-          const Text('Loading your collection...'),
-        ],
-      ),
-    );
-  }
+  // ✅ REMOVED _buildLoadingState method - now uses PageAnimations.createLoadingState directly
 
   Widget _buildErrorState(double height) {
     return Center(
@@ -251,17 +425,26 @@ class _SavedPageState extends State<SavedPage> {
             Text(
               _errorMessage ?? 'Failed to load saved stories',
               textAlign: TextAlign.center,
+              style: const TextStyle(fontSize: 16),
+            ),
+            const SizedBox(height: 8),
+            const Text(
+              'Check your internet connection and try again',
+              textAlign: TextAlign.center,
+              style: TextStyle(color: Colors.grey, fontSize: 14),
             ),
             const SizedBox(height: 20),
-            ElevatedButton(
+            ElevatedButton.icon(
               onPressed: () {
+                // ✅ Re-initialize with fresh network check
                 setState(() {
                   _isLoading = true;
                   _errorMessage = null;
                 });
                 _initializeStream();
               },
-              child: const Text('Try Again'),
+              icon: const Icon(Icons.refresh),
+              label: const Text('Try Again'),
             ),
           ],
         ),
@@ -423,7 +606,6 @@ class _SavedPageState extends State<SavedPage> {
     double height,
     BuildContext context,
   ) {
-    // Group articles by category for moodboard display
     final Map<String?, List<Article>> groupedArticles = {};
     for (var article in _filteredArticles) {
       final category = article.category;
@@ -432,7 +614,7 @@ class _SavedPageState extends State<SavedPage> {
 
     return Column(
       children: groupedArticles.entries.map((entry) {
-        final category = entry.key!;
+        final category = entry.key;
         final articles = entry.value;
 
         return Padding(
@@ -440,33 +622,80 @@ class _SavedPageState extends State<SavedPage> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Row(
-                children: [
-                  MyText(
-                    text: category,
-                    fontsize: 18,
-                    fontWeight: FontWeight.w600,
-                  ),
-                  const Spacer(),
-                  MyText(
-                    text: "${articles.length} Saved",
-                    fontsize: 14,
-                    color: Colors.grey,
-                  ),
-                ],
+              // ✅ Animated category header - ✅ STATIC CALL
+              PageAnimations.animateOpacity(
+                visible: true,
+                duration: PageAnimations.microDuration,
+                child: Row(
+                  children: [
+                    MyText(
+                      text: category ?? 'Uncategorized',
+                      fontsize: 18,
+                      fontWeight: FontWeight.w600,
+                    ),
+                    const Spacer(),
+                    MyText(
+                      text: "${articles.length} Saved",
+                      fontsize: 14,
+                      color: Colors.grey,
+                    ),
+                  ],
+                ),
               ),
               const SizedBox(height: 12),
-              // Use your MyMoodboardImage widget
-              GestureDetector(
-                onTap: () {
-                  // Navigate to first article or category view
-                  if (articles.isNotEmpty) {
-                    _navigateToDetail(articles.first);
-                  }
-                },
-                child: MyMoodboardImage(
-                  // Pass articles or other required properties
+
+              // ✅ Animated grid with staggered items - ✅ STATIC CALLS
+              GridView.builder(
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: 2,
+                  crossAxisSpacing: 12,
+                  mainAxisSpacing: 12,
+                  childAspectRatio: 0.8,
                 ),
+                itemCount: articles.length,
+                itemBuilder: (context, index) {
+                  final article = articles[index];
+
+                  // ✅ Use animation utility for staggered entrance - ✅ STATIC CALL
+                  return PageAnimations.animateGridItem(
+                    // ✅ Named required parameters - matches updated signature
+                    child: GestureDetector(
+                      onTap: () => _navigateToDetail(article),
+                      child: PageAnimations.createArticleHero(
+                        articleId: article.id,
+                        child: Container(
+                          decoration: BoxDecoration(
+                            borderRadius: PageAnimations.cardBorderRadius,
+                            image:
+                                article.coverImage != null &&
+                                    article.coverImage!.isNotEmpty
+                                ? DecorationImage(
+                                    image: NetworkImage(article.coverImage!),
+                                    fit: BoxFit.cover,
+                                  )
+                                : null,
+                            color: Colors.grey[200],
+                          ),
+                          child:
+                              article.coverImage == null ||
+                                  article.coverImage!.isEmpty
+                              ? const Center(
+                                  child: Icon(
+                                    Icons.article,
+                                    color: Colors.grey,
+                                  ),
+                                )
+                              : null,
+                        ),
+                      ),
+                    ),
+                    index: index, // ✅ Named parameter
+                    baseDuration: PageAnimations.mediumDuration,
+                    staggerDelay: const Duration(milliseconds: 100),
+                  );
+                },
               ),
             ],
           ),
@@ -480,33 +709,64 @@ class _SavedPageState extends State<SavedPage> {
       return _buildEmptyListState();
     }
 
-    return Column(
-      children: _filteredArticles.map((article) {
-        return Padding(
-          padding: const EdgeInsets.only(bottom: 12.0),
-          child: Dismissible(
-            key: Key(article.id),
-            direction: DismissDirection.endToStart,
-            background: Container(
-              alignment: Alignment.centerRight,
-              padding: const EdgeInsets.only(right: 20),
-              color: Colors.red,
-              child: const Icon(Icons.delete, color: Colors.white),
-            ),
-            onDismissed: (_) => _unsaveArticle(article.id),
-            child: GestureDetector(
-              onTap: () => _navigateToDetail(article),
-              child: Container(
-                height: 100,
-                decoration: BoxDecoration(
-                  color: Colors.grey[50],
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: Colors.grey[200]!),
-                ),
-                child: Row(
-                  children: [
-                    // Article image
-                    ClipRRect(
+    // ✅ Use AnimatedList for smooth item animations
+    return AnimatedList(
+      key: _listKey,
+      initialItemCount: _filteredArticles.length,
+      shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(),
+      itemBuilder: (context, index, animation) {
+        final article = _filteredArticles[index];
+
+        // ✅ Wrap item with animation utility - ✅ STATIC CALL
+        return PageAnimations.buildAnimatedListItem(
+          // ✅ Static method
+          animation: animation,
+          index: index,
+          staggerDelay: const Duration(milliseconds: 50),
+          child: _buildListItem(article, height, context),
+        );
+      },
+    );
+  }
+
+  /// ✅ Extracted list item widget (without animation wrapper)
+  Widget _buildListItem(Article article, double height, BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12.0),
+      child: Dismissible(
+        key: Key('saved_${article.id}'),
+        direction: DismissDirection.endToStart,
+        background: Container(
+          alignment: Alignment.centerRight,
+          padding: const EdgeInsets.only(right: 20),
+          decoration: BoxDecoration(
+            color: Colors.red,
+            borderRadius: PageAnimations.cardBorderRadius,
+          ),
+          child: const Icon(Icons.bookmark_remove, color: Colors.white),
+        ),
+        confirmDismiss: (direction) async => await _showUnsaveConfirmation(),
+        onDismissed: (_) => _unsaveArticle(article.id),
+        child: GestureDetector(
+          onTap: () => _navigateToDetail(article),
+          // ✅ Animated container - ✅ STATIC CALL
+          child: PageAnimations.animateContainer(
+            // ✅ Static method
+            duration: PageAnimations.microDuration,
+            borderRadius: PageAnimations.cardBorderRadius,
+            boxShadow: PageAnimations.cardShadow,
+            color: Colors.grey[50],
+            border: Border.all(color: Colors.grey[200]!),
+            child: SizedBox(
+              height: 100,
+              child: Row(
+                children: [
+                  // ✅ Hero animation for cover image - ✅ STATIC CALL
+                  PageAnimations.createArticleHero(
+                    // ✅ Static method
+                    articleId: article.id,
+                    child: ClipRRect(
                       borderRadius: const BorderRadius.only(
                         topLeft: Radius.circular(12),
                         bottomLeft: Radius.circular(12),
@@ -515,24 +775,18 @@ class _SavedPageState extends State<SavedPage> {
                         width: 80,
                         height: 100,
                         color: Colors.grey[200],
-                        child: article.coverImage != null
+                        child:
+                            article.coverImage != null &&
+                                article.coverImage!.isNotEmpty
                             ? Image.network(
                                 article.coverImage!,
                                 fit: BoxFit.cover,
                                 loadingBuilder:
                                     (context, child, loadingProgress) {
                                       if (loadingProgress == null) return child;
-                                      return Center(
+                                      return const Center(
                                         child: CircularProgressIndicator(
-                                          value:
-                                              loadingProgress
-                                                      .expectedTotalBytes !=
-                                                  null
-                                              ? loadingProgress
-                                                        .cumulativeBytesLoaded /
-                                                    loadingProgress
-                                                        .expectedTotalBytes!
-                                              : null,
+                                          strokeWidth: 2,
                                         ),
                                       );
                                     },
@@ -545,42 +799,42 @@ class _SavedPageState extends State<SavedPage> {
                               ),
                       ),
                     ),
-                    const SizedBox(width: 12),
-                    // Article details
-                    Expanded(
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          MyText(
-                            text: article.title,
-                            fontsize: 16,
-                            fontWeight: FontWeight.w600,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          const SizedBox(height: 4),
-                          MyText(
-                            text: "By ${article.authorName}",
-                            fontsize: 14,
-                            color: Colors.grey,
-                          ),
-                        ],
-                      ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        MyText(
+                          text: article.title,
+                          fontsize: 16,
+                          fontWeight: FontWeight.w600,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        const SizedBox(height: 4),
+                        MyText(
+                          text: "By ${article.authorName}",
+                          fontsize: 14,
+                          color: Colors.grey,
+                        ),
+                      ],
                     ),
-                    // Save/Unsave button
-                    IconButton(
-                      icon: const Icon(Icons.bookmark, color: Colors.blue),
-                      onPressed: () => _unsaveArticle(article.id),
-                    ),
-                    const SizedBox(width: 8),
-                  ],
-                ),
+                  ),
+                  // ✅ Bookmark button
+                  IconButton(
+                    icon: const Icon(Icons.bookmark, color: Colors.blue),
+                    onPressed: () => _unsaveArticle(article.id),
+                    tooltip: 'Remove from saved',
+                  ),
+                  const SizedBox(width: 8),
+                ],
               ),
             ),
           ),
-        );
-      }).toList(),
+        ),
+      ),
     );
   }
 

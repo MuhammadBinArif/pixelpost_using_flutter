@@ -2,6 +2,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:pixelpost_using_flutter/pages/auth/email_verification_page.dart';
 import 'package:pixelpost_using_flutter/pages/auth/login_or_signup_page.dart';
+import 'package:pixelpost_using_flutter/pages/home_page.dart';
 import 'package:pixelpost_using_flutter/pages/main_page.dart';
 
 // 👇 NEW: Authentication gatekeeper
@@ -38,7 +39,7 @@ class AuthGate extends StatelessWidget {
         }
 
         // If user is logged in AND verified → show main app
-        return const MainPage();
+        return const HomePage();
       },
     );
   }

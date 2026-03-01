@@ -79,9 +79,21 @@ class ArticleProvider extends ChangeNotifier {
         .listen(
           (snapshot) {
             if (_isDisposed) return;
-            _articles = snapshot.docs
-                .map((doc) => Article.fromFirestore(doc))
-                .toList();
+
+            // 🔧 FIX: Defensive parsing - skip malformed documents
+            final parsedArticles = <Article>[];
+            for (final doc in snapshot.docs) {
+              try {
+                final article = Article.fromFirestore(doc);
+                parsedArticles.add(article);
+              } catch (e, stackTrace) {
+                debugPrint('⚠️ Failed to parse article ${doc.id}: $e');
+                debugPrint(stackTrace.toString());
+                // Continue processing other documents instead of failing entire list
+              }
+            }
+
+            _articles = parsedArticles;
             _errorMessage = null;
             _safeNotify();
           },
@@ -92,6 +104,24 @@ class ArticleProvider extends ChangeNotifier {
             debugPrint('Articles stream error: $error');
           },
         );
+  }
+
+  // Add to ArticleProvider temporarily
+  Future<void> emergencyMigrateArticles() async {
+    final snapshot = await FirebaseFirestore.instance
+        .collection('articles')
+        .get();
+
+    for (final doc in snapshot.docs) {
+      final data = doc.data() as Map<String, dynamic>;
+      if (data['uploadedTime'] == null) {
+        await doc.reference.update({
+          'uploadedTime': FieldValue.serverTimestamp(),
+          'status': data['status'] ?? 'draft',
+        });
+        print('✅ Fixed: ${doc.id}');
+      }
+    }
   }
 
   /// Manual pagination for articles (use instead of stream for large datasets).
@@ -133,9 +163,16 @@ class ArticleProvider extends ChangeNotifier {
       if (snapshot.docs.isEmpty) {
         _hasMoreData = false;
       } else {
-        final newArticles = snapshot.docs
-            .map((doc) => Article.fromFirestore(doc))
-            .toList();
+        // 🔧 FIX: Defensive parsing for pagination too
+        final newArticles = <Article>[];
+        for (final doc in snapshot.docs) {
+          try {
+            final article = Article.fromFirestore(doc);
+            newArticles.add(article);
+          } catch (e) {
+            debugPrint('⚠️ Failed to parse article ${doc.id}: $e');
+          }
+        }
 
         _articles.addAll(newArticles);
         _lastDocument = snapshot.docs.last;
@@ -168,9 +205,19 @@ class ArticleProvider extends ChangeNotifier {
         .listen(
           (snapshot) {
             if (_isDisposed) return;
-            _myArticles = snapshot.docs
-                .map((doc) => Article.fromFirestore(doc))
-                .toList();
+
+            // 🔧 FIX: Defensive parsing
+            final parsedArticles = <Article>[];
+            for (final doc in snapshot.docs) {
+              try {
+                final article = Article.fromFirestore(doc);
+                parsedArticles.add(article);
+              } catch (e) {
+                debugPrint('⚠️ Failed to parse my article ${doc.id}: $e');
+              }
+            }
+
+            _myArticles = parsedArticles;
             _safeNotify();
           },
           onError: (error) {
@@ -216,6 +263,9 @@ class ArticleProvider extends ChangeNotifier {
   }
 
   /// Create new article.
+  ///
+  /// 🔐 CRITICAL FIX: Uses toCreateMap() to ensure uploadedTime is set with server timestamp.
+  /// Without this, articles are created without uploadedTime and excluded from queries.
   Future<String?> createArticle(Article article) async {
     final operationKey = 'create_${article.title.hashCode}';
     if (_pendingOperations.contains(operationKey)) {
@@ -227,12 +277,26 @@ class ArticleProvider extends ChangeNotifier {
     _safeNotify();
 
     try {
+      // 🔧 FIX: Use toCreateMap() instead of toMap()
+      // toCreateMap() includes 'uploadedTime': FieldValue.serverTimestamp()
       final docRef = await FirebaseFirestore.instance
           .collection('articles')
-          .add(article.toMap());
+          .add(article.toCreateMap());
 
-      // Fetch the created document to get server timestamps
+      // 🔧 FIX: Wait for server timestamp to be written
+      // Firestore applies server timestamps asynchronously, so we wait briefly
+      await Future.delayed(const Duration(milliseconds: 300));
+
+      // Alternative: Use a snapshot listener to wait for the real data
+      // But for simplicity, we fetch after a short delay
       final newDoc = await docRef.get();
+
+      // Verify the document has the timestamp
+      if (!newDoc.exists ||
+          (newDoc.data() as Map<String, dynamic>)['uploadedTime'] == null) {
+        debugPrint('⚠️ Warning: New article may not have server timestamp yet');
+      }
+
       final newArticle = Article.fromFirestore(newDoc);
 
       // Update local state with real data
@@ -255,6 +319,8 @@ class ArticleProvider extends ChangeNotifier {
   }
 
   /// Update existing article with optimistic update and rollback.
+  ///
+  /// 🔐 Uses toUpdateMap() which deliberately excludes uploadedTime to preserve creation time.
   Future<bool> updateArticle(Article updatedArticle) async {
     if (updatedArticle.id.isEmpty) {
       _errorMessage = 'Cannot update article without ID';
@@ -277,10 +343,11 @@ class ArticleProvider extends ChangeNotifier {
     _safeNotify();
 
     try {
+      // ✅ CORRECT: Use toUpdateMap() for updates (excludes uploadedTime)
       await FirebaseFirestore.instance
           .collection('articles')
           .doc(updatedArticle.id)
-          .update(updatedArticle.toMap());
+          .update(updatedArticle.toUpdateMap());
 
       _errorMessage = null;
       return true;
@@ -494,9 +561,18 @@ class ArticleProvider extends ChangeNotifier {
             .limit(20)
             .get();
 
-        _articles = snapshot.docs
-            .map((doc) => Article.fromFirestore(doc))
-            .toList();
+        // 🔧 FIX: Defensive parsing for search results
+        final parsedArticles = <Article>[];
+        for (final doc in snapshot.docs) {
+          try {
+            final article = Article.fromFirestore(doc);
+            parsedArticles.add(article);
+          } catch (e) {
+            debugPrint('⚠️ Failed to parse search result ${doc.id}: $e');
+          }
+        }
+
+        _articles = parsedArticles;
         _errorMessage = null;
       } on FirebaseException catch (e) {
         _errorMessage = _handleFirestoreError(e);

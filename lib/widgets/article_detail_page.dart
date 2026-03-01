@@ -5,6 +5,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:pixelpost_using_flutter/models/article.dart';
 import 'package:pixelpost_using_flutter/utils/share_service.dart';
 import 'package:pixelpost_using_flutter/widgets/my_text.dart';
+import 'package:cached_network_image/cached_network_image.dart';
 
 class ArticleDetailPage extends StatefulWidget {
   final Article article;
@@ -27,125 +28,515 @@ class _ArticleDetailPageState extends State<ArticleDetailPage> {
     super.initState();
     _article = widget.article;
     _checkUserActions();
+
+    // ✅ DEBUG: Log initialization
+    debugPrint('🔍 [INIT] ArticleDetailPage initialized');
+    debugPrint('🔍 [INIT] Current User ID: $_currentUserId');
+    debugPrint('🔍 [INIT] Article ID: ${_article.id}');
+    debugPrint('🔍 [INIT] Article authorId: ${_article.authorId}');
+    debugPrint('🔍 [INIT] Is author? ${_article.isAuthor(_currentUserId)}');
   }
 
+  @override
+  void dispose() {
+    // Clean up any controllers/timers if added in future
+    super.dispose();
+  }
+
+  // ==================== DELETE & UNDO FUNCTIONALITY ====================
+
+  /// Delete article - ✅ AUTHOR ONLY with Undo support & PROPER mounted checks
+  Future<void> _deleteArticle() async {
+    // 🔒 Security Check: Only author can delete
+    if (!_article.isAuthor(_currentUserId)) {
+      if (!mounted) return; // ✅ Guard before UI update
+      debugPrint('❌ [DELETE] Unauthorized attempt by $_currentUserId');
+      _showError('Only the author can delete this article');
+      return;
+    }
+
+    // ✅ Confirmation Dialog
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Delete Article?'),
+        content: const Text(
+          'This action can be undone within 30 days. Are you sure?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(context, true),
+            style: ElevatedButton.styleFrom(backgroundColor: Colors.red),
+            child: const Text('Delete', style: TextStyle(color: Colors.white)),
+          ),
+        ],
+      ),
+    );
+
+    if (confirm != true) return;
+    if (!mounted) return; // ✅ Guard after async dialog
+
+    debugPrint('🔍 [DELETE] Starting soft delete for article: ${_article.id}');
+
+    // ✅ Guard before setState
+    if (!mounted) return;
+    setState(() => _isLoadingActions = true);
+
+    // ✅ Store original article for potential undo
+    final originalArticle = _article;
+
+    try {
+      // ✅ STEP 1: Soft delete (mark with deletedAt timestamp)
+      final deletedArticle = originalArticle.softDelete();
+
+      await FirebaseFirestore.instance
+          .collection('articles')
+          .doc(_article.id)
+          .update(deletedArticle.toUpdateMap());
+
+      debugPrint('✅ [DELETE] Article soft-deleted: ${_article.id}');
+
+      // ✅ STEP 2: Remove from author's published list (optional)
+      await _removeFromAuthorPublishedList();
+
+      // ✅ STEP 3: Show Undo SnackBar - GUARDED
+      if (!mounted) return;
+
+      final scaffoldMessenger = ScaffoldMessenger.of(context);
+
+      scaffoldMessenger.showSnackBar(
+        SnackBar(
+          content: const Text('🗑️ Article deleted'),
+          backgroundColor: Colors.grey[800],
+          duration: const Duration(seconds: 5),
+          action: SnackBarAction(
+            label: '↩️ Undo',
+            textColor: Colors.blue[300],
+            onPressed: () async {
+              // ✅ GUARD inside async callback
+              if (!mounted) return;
+              await _restoreArticle(originalArticle);
+              if (mounted) scaffoldMessenger.hideCurrentSnackBar();
+            },
+          ),
+        ),
+      );
+
+      // ✅ Navigate back AFTER showing SnackBar - GUARDED
+      if (mounted) Navigator.pop(context);
+    } catch (e, stackTrace) {
+      debugPrint('❌ [DELETE] ERROR: $e');
+      debugPrint('❌ [DELETE] Stack: $stackTrace');
+
+      // ✅ Guard before error UI
+      if (!mounted) return;
+
+      String errorMsg = 'Failed to delete article';
+      if (e.toString().contains('PERMISSION_DENIED')) {
+        errorMsg = 'Permission denied. Check Firestore rules.';
+      }
+      _showError(errorMsg);
+    } finally {
+      // ✅ FINAL GUARD
+      if (mounted) {
+        setState(() => _isLoadingActions = false);
+      }
+    }
+  }
+
+  /// ✅ Restore a soft-deleted article (Undo functionality) - PROPER mounted checks
+  Future<void> _restoreArticle(Article articleToRestore) async {
+    debugPrint('🔍 [UNDO] Restoring article: ${articleToRestore.id}');
+
+    // ✅ Guard at start
+    if (!mounted) return;
+    setState(() => _isLoadingActions = true);
+
+    try {
+      // ✅ Restore by clearing deletedAt timestamp
+      final restoredArticle = articleToRestore.restore();
+
+      await FirebaseFirestore.instance
+          .collection('articles')
+          .doc(articleToRestore.id)
+          .update(restoredArticle.toUpdateMap());
+
+      debugPrint('✅ [UNDO] Article restored: ${articleToRestore.id}');
+
+      // ✅ Re-add to author's published list (if tracked)
+      await _addToAuthorPublishedList(articleToRestore.id);
+
+      // ✅ Show success feedback - GUARDED
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('✅ Article restored successfully'),
+          backgroundColor: Colors.green,
+          duration: Duration(seconds: 2),
+        ),
+      );
+    } catch (e, stackTrace) {
+      debugPrint('❌ [UNDO] ERROR: $e');
+      debugPrint('❌ [UNDO] Stack: $stackTrace');
+
+      // ✅ Guard before error UI
+      if (!mounted) return;
+      _showError('Failed to restore article');
+    } finally {
+      // ✅ FINAL GUARD
+      if (mounted) {
+        setState(() => _isLoadingActions = false);
+      }
+    }
+  }
+
+  /// ✅ Remove article from author's published list (for delete)
+  Future<void> _removeFromAuthorPublishedList() async {
+    try {
+      final authorRef = FirebaseFirestore.instance
+          .collection('users')
+          .doc(_article.authorId);
+
+      final authorDoc = await authorRef.get();
+
+      // ✅ No UI updates here, so mounted check not critical
+      // But add guard if you later add UI feedback
+      if (authorDoc.exists) {
+        List<String> publishedIds = List<String>.from(
+          authorDoc.data()?['publishedArticleIds'] ?? [],
+        );
+
+        if (publishedIds.contains(_article.id)) {
+          publishedIds.remove(_article.id);
+          await authorRef.update({'publishedArticleIds': publishedIds});
+          debugPrint('✅ [DELETE] Removed from author\'s published list');
+        }
+      }
+    } catch (e) {
+      debugPrint('⚠️ [DELETE] Could not update author list: $e');
+      // Non-critical: Don't fail the main delete operation for this
+    }
+  }
+
+  /// ✅ Add article back to author's published list (for undo)
+  Future<void> _addToAuthorPublishedList(String articleId) async {
+    try {
+      final authorRef = FirebaseFirestore.instance
+          .collection('users')
+          .doc(_article.authorId);
+
+      final authorDoc = await authorRef.get();
+
+      // ✅ No UI updates here, so mounted check not critical
+      if (authorDoc.exists) {
+        List<String> publishedIds = List<String>.from(
+          authorDoc.data()?['publishedArticleIds'] ?? [],
+        );
+
+        if (!publishedIds.contains(articleId)) {
+          publishedIds.add(articleId);
+          await authorRef.update({'publishedArticleIds': publishedIds});
+          debugPrint('✅ [UNDO] Added back to author\'s published list');
+        }
+      }
+    } catch (e) {
+      debugPrint('⚠️ [UNDO] Could not update author list: $e');
+      // Non-critical: Don't fail restore for this
+    }
+  }
+
+  // ==================== LIKE/BOOKMARK FUNCTIONALITY ====================
+
+  /// Check if current user has liked/bookmarked this article
   /// Check if current user has liked/bookmarked this article
   void _checkUserActions() {
-    if (_currentUserId == null) return;
+    if (_currentUserId == null) {
+      debugPrint('⚠️ [CHECK] No user logged in');
+      return;
+    }
+
+    // ✅ Safe: Called from initState(), but still guard for consistency
+    if (!mounted) return;
 
     setState(() {
       _isLiked = _article.likedByUserIds.contains(_currentUserId);
-      // Bookmark check would require fetching reader data
-      // For now, we'll handle it on toggle
+      debugPrint('🔍 [CHECK] User has liked: $_isLiked');
     });
   }
 
-  /// Toggle like on article
+  /// Toggle like on article - ✅ PROPER mounted checks
   Future<void> _toggleLike() async {
     if (_currentUserId == null) {
+      if (!mounted) return; // ✅ Guard before dialog
+      debugPrint('❌ [LIKE] No user logged in');
       _showLoginRequiredDialog();
       return;
     }
 
-    if (_isLoadingActions) return;
+    if (_isLoadingActions) {
+      debugPrint('⚠️ [LIKE] Action already in progress');
+      return;
+    }
 
+    debugPrint('🔍 [LIKE] Starting toggle...');
+    debugPrint('🔍 [LIKE] User ID: $_currentUserId');
+    debugPrint('🔍 [LIKE] Article ID: ${_article.id}');
+    debugPrint('🔍 [LIKE] Current state: $_isLiked');
+
+    // ✅ Guard before setState
+    if (!mounted) return;
     setState(() => _isLoadingActions = true);
 
     try {
-      // ✅ Update local state immediately (optimistic UI)
+      // ✅ Step 1: Optimistic UI update
       final newArticle = _article.toggleLike(_currentUserId);
       final newIsLiked = !_isLiked;
 
+      debugPrint('🔍 [LIKE] New like count: ${newArticle.likeCount}');
+      debugPrint('🔍 [LIKE] New liked state: $newIsLiked');
+
+      // ✅ Guard before setState for UI update
+      if (!mounted) return;
       setState(() {
         _article = newArticle;
         _isLiked = newIsLiked;
       });
 
-      // ✅ Update Firestore
+      // ✅ Step 2: Update Firestore article using toUpdateMap()
+      debugPrint('🔍 [LIKE] Updating article in Firestore...');
       await FirebaseFirestore.instance
           .collection('articles')
           .doc(_article.id)
-          .update(newArticle.toMap());
+          .update(newArticle.toUpdateMap());
 
-      // ✅ Update reader's liked articles if reader
+      debugPrint('✅ [LIKE] Article updated successfully');
+
+      // ✅ Step 3: Update reader's liked articles
       await _updateReaderLikedArticles(newIsLiked);
+      debugPrint('✅ [LIKE] Reader profile updated');
 
-      debugPrint('✅ Like toggled: $newIsLiked');
+      // ✅ Success feedback - GUARDED
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(newIsLiked ? '❤️ Liked!' : 'Like removed'),
+          duration: const Duration(milliseconds: 500),
+          backgroundColor: newIsLiked ? Colors.green : Colors.grey,
+        ),
+      );
     } catch (e, stackTrace) {
-      debugPrint('❌ Like toggle error: $e\n$stackTrace');
-      // Revert on error
+      debugPrint('❌ [LIKE] ERROR: $e');
+      debugPrint('❌ [LIKE] Stack: $stackTrace');
+
+      // ✅ Revert UI on error - GUARDED
+      if (!mounted) return;
+
       setState(() {
         _article = widget.article;
         _isLiked = !_isLiked;
       });
-      _showError('Failed to update like');
+
+      // ✅ Show specific error message - GUARDED
+      String errorMsg = 'Failed to update like';
+      if (e.toString().contains('PERMISSION_DENIED')) {
+        errorMsg = 'Permission denied. Please check Firestore rules.';
+      } else if (e.toString().contains('NOT_FOUND')) {
+        errorMsg = 'Article not found';
+      }
+      _showError(errorMsg);
     } finally {
-      if (mounted) setState(() => _isLoadingActions = false);
+      // ✅ FINAL GUARD
+      if (mounted) {
+        setState(() => _isLoadingActions = false);
+      }
     }
   }
 
-  /// Toggle bookmark/save article
+  /// Toggle bookmark/save article - ✅ WITH toUpdateMap()
+  /// Toggle bookmark/save article - ✅ WITH PROPER mounted checks
   Future<void> _toggleBookmark() async {
+    // ✅ Guard before any UI interaction
     if (_currentUserId == null) {
+      if (!mounted) return;
+      debugPrint('❌ [BOOKMARK] No user logged in');
       _showLoginRequiredDialog();
       return;
     }
 
-    if (_isLoadingActions) return;
+    if (_isLoadingActions) {
+      debugPrint('⚠️ [BOOKMARK] Action already in progress');
+      return;
+    }
 
+    debugPrint('🔍 [BOOKMARK] Starting toggle...');
+    debugPrint('🔍 [BOOKMARK] User ID: $_currentUserId');
+    debugPrint('🔍 [BOOKMARK] Article ID: ${_article.id}');
+    debugPrint(
+      '🔍 [BOOKMARK] Current favouriteCount: ${_article.favouriteCount}',
+    );
+
+    // ✅ Guard before setState
+    if (!mounted) return;
     setState(() => _isLoadingActions = true);
 
     try {
-      // ✅ Update local state
-      final newIsBookmarked = !_isBookmarked;
-
-      setState(() => _isBookmarked = newIsBookmarked);
-
-      // ✅ Update Firestore article favourite count
-      final updatedArticle = _article.copyWith(
-        favouriteCount: newIsBookmarked
-            ? _article.favouriteCount + 1
-            : (_article.favouriteCount - 1).clamp(0, double.infinity).toInt(),
+      // ✅ STEP 1: Fetch fresh user data from Firestore
+      debugPrint(
+        '🔍 [BOOKMARK] Fetching user bookmark state from Firestore...',
       );
+      final userDoc = await FirebaseFirestore.instance
+          .collection('users')
+          .doc(_currentUserId)
+          .get();
 
-      await FirebaseFirestore.instance
-          .collection('articles')
-          .doc(_article.id)
-          .update(updatedArticle.toMap());
+      // ✅ CRITICAL: Guard after async operation
+      if (!mounted) return;
 
-      // ✅ Update reader's bookmarked articles
-      await _updateReaderBookmarkedArticles(newIsBookmarked);
+      List<String> currentBookmarkedIds = [];
+      bool userAlreadyBookmarked = false;
 
-      debugPrint('✅ Bookmark toggled: $newIsBookmarked');
-
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              newIsBookmarked ? 'Article saved!' : 'Article removed from saved',
-            ),
-            duration: const Duration(seconds: 2),
-          ),
+      if (userDoc.exists) {
+        final userData = userDoc.data()!;
+        currentBookmarkedIds = List<String>.from(
+          userData['bookmarkedArticleIds'] ?? [],
         );
+        userAlreadyBookmarked = currentBookmarkedIds.contains(_article.id);
+        debugPrint(
+          '🔍 [BOOKMARK] User already bookmarked: $userAlreadyBookmarked',
+        );
+      } else {
+        debugPrint('⚠️ [BOOKMARK] User document not found, creating...');
       }
+
+      // ✅ STEP 2: Determine toggle action
+      final shouldAddBookmark = !userAlreadyBookmarked;
+      final shouldRemoveBookmark = userAlreadyBookmarked;
+
+      debugPrint('🔍 [BOOKMARK] shouldAddBookmark: $shouldAddBookmark');
+      debugPrint('🔍 [BOOKMARK] shouldRemoveBookmark: $shouldRemoveBookmark');
+
+      // ✅ STEP 3: Calculate new count
+      int newFavouriteCount = _article.favouriteCount;
+      if (shouldAddBookmark) {
+        newFavouriteCount = _article.favouriteCount + 1;
+      } else if (shouldRemoveBookmark) {
+        newFavouriteCount = (_article.favouriteCount - 1)
+            .clamp(0, double.infinity)
+            .toInt();
+      }
+
+      // ✅ STEP 4: Update UI - GUARDED
+      if (!mounted) return;
+      setState(() {
+        _isBookmarked = shouldAddBookmark;
+        _article = _article.copyWith(favouriteCount: newFavouriteCount);
+      });
+
+      // ✅ STEP 5: Update Firestore using toUpdateMap()
+      if (shouldAddBookmark || shouldRemoveBookmark) {
+        debugPrint(
+          '🔍 [BOOKMARK] Updating article favouriteCount in Firestore...',
+        );
+        await FirebaseFirestore.instance
+            .collection('articles')
+            .doc(_article.id)
+            .update(_article.toUpdateMap());
+        debugPrint('✅ [BOOKMARK] Article favouriteCount updated');
+      }
+
+      // ✅ STEP 6: Update user's bookmarkedArticleIds
+      final updatedBookmarkedIds = List<String>.from(currentBookmarkedIds);
+      if (shouldAddBookmark && !updatedBookmarkedIds.contains(_article.id)) {
+        updatedBookmarkedIds.add(_article.id);
+      } else if (shouldRemoveBookmark &&
+          updatedBookmarkedIds.contains(_article.id)) {
+        updatedBookmarkedIds.remove(_article.id);
+      }
+
+      final userRef = FirebaseFirestore.instance
+          .collection('users')
+          .doc(_currentUserId);
+      if (userDoc.exists) {
+        await userRef.update({'bookmarkedArticleIds': updatedBookmarkedIds});
+      } else {
+        await userRef.set({
+          'role': 'reader',
+          'likedArticleIds': [],
+          'bookmarkedArticleIds': updatedBookmarkedIds,
+          'followingAuthorIds': [],
+          'readArticleIds': [],
+          'createdAt': FieldValue.serverTimestamp(),
+        }, SetOptions(merge: true));
+      }
+
+      // ✅ Show feedback - GUARDED
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(shouldAddBookmark ? '🔖 Saved!' : 'Removed from saved'),
+          duration: const Duration(seconds: 1),
+          backgroundColor: shouldAddBookmark ? Colors.green : Colors.grey,
+        ),
+      );
     } catch (e, stackTrace) {
-      debugPrint('❌ Bookmark toggle error: $e\n$stackTrace');
-      setState(() => _isBookmarked = !_isBookmarked);
-      _showError('Failed to save article');
+      debugPrint('❌ [BOOKMARK] ERROR: $e');
+      debugPrint('❌ [BOOKMARK] Stack: $stackTrace');
+
+      // ✅ Revert UI on error - GUARDED
+      if (!mounted) return;
+
+      setState(() {
+        _article = widget.article;
+        _isBookmarked = _article.likedByUserIds.contains(_currentUserId);
+      });
+
+      // ✅ Show error - GUARDED
+      if (!mounted) return;
+
+      String errorMsg = 'Failed to save article';
+      if (e.toString().contains('PERMISSION_DENIED')) {
+        errorMsg = 'Permission denied. Check Firestore rules.';
+      }
+      _showError(errorMsg);
     } finally {
-      if (mounted) setState(() => _isLoadingActions = false);
+      // ✅ FINAL GUARD
+      if (mounted) {
+        setState(() => _isLoadingActions = false);
+      }
     }
   }
 
-  /// Update reader's liked article IDs in Firestore
+  /// Update reader's liked articles
   Future<void> _updateReaderLikedArticles(bool isLiked) async {
     try {
+      debugPrint('🔍 [READER LIKE] Updating reader liked articles...');
+      debugPrint('🔍 [READER LIKE] User ID: $_currentUserId');
+
       final readerDoc = FirebaseFirestore.instance
           .collection('users')
           .doc(_currentUserId);
 
       final readerSnap = await readerDoc.get();
-      if (!readerSnap.exists) return;
+
+      if (!readerSnap.exists) {
+        debugPrint('⚠️ [READER LIKE] Document doesn\'t exist, creating...');
+        await readerDoc.set({
+          'role': 'reader',
+          'likedArticleIds': isLiked ? [_article.id] : [],
+          'bookmarkedArticleIds': [],
+          'followingAuthorIds': [],
+          'readArticleIds': [],
+          'createdAt': FieldValue.serverTimestamp(),
+        }, SetOptions(merge: true));
+        debugPrint('✅ [READER LIKE] Document created');
+        return;
+      }
 
       final data = readerSnap.data()!;
       List<String> likedIds = List<String>.from(data['likedArticleIds'] ?? []);
@@ -155,25 +546,45 @@ class _ArticleDetailPageState extends State<ArticleDetailPage> {
           likedIds.add(_article.id);
         }
       } else {
-        likedIds.remove(_article.id);
+        if (likedIds.contains(_article.id)) {
+          likedIds.remove(_article.id);
+        }
       }
 
       await readerDoc.update({'likedArticleIds': likedIds});
-      debugPrint('✅ Reader liked articles updated');
+      debugPrint('✅ [READER LIKE] Updated successfully');
     } catch (e, stackTrace) {
-      debugPrint('❌ Update reader liked error: $e\n$stackTrace');
+      debugPrint('❌ [READER LIKE] ERROR: $e');
+      debugPrint('❌ [READER LIKE] Stack: $stackTrace');
+      rethrow;
     }
   }
 
-  /// Update reader's bookmarked article IDs in Firestore
+  /// Update reader's bookmarked articles
   Future<void> _updateReaderBookmarkedArticles(bool isBookmarked) async {
     try {
+      debugPrint('🔍 [READER BOOKMARK] Updating reader bookmarked articles...');
+      debugPrint('🔍 [READER BOOKMARK] User ID: $_currentUserId');
+
       final readerDoc = FirebaseFirestore.instance
           .collection('users')
           .doc(_currentUserId);
 
       final readerSnap = await readerDoc.get();
-      if (!readerSnap.exists) return;
+
+      if (!readerSnap.exists) {
+        debugPrint('⚠️ [READER BOOKMARK] Document doesn\'t exist, creating...');
+        await readerDoc.set({
+          'role': 'reader',
+          'likedArticleIds': [],
+          'bookmarkedArticleIds': isBookmarked ? [_article.id] : [],
+          'followingAuthorIds': [],
+          'readArticleIds': [],
+          'createdAt': FieldValue.serverTimestamp(),
+        }, SetOptions(merge: true));
+        debugPrint('✅ [READER BOOKMARK] Document created');
+        return;
+      }
 
       final data = readerSnap.data()!;
       List<String> bookmarkedIds = List<String>.from(
@@ -185,25 +596,60 @@ class _ArticleDetailPageState extends State<ArticleDetailPage> {
           bookmarkedIds.add(_article.id);
         }
       } else {
-        bookmarkedIds.remove(_article.id);
+        if (bookmarkedIds.contains(_article.id)) {
+          bookmarkedIds.remove(_article.id);
+        }
       }
 
       await readerDoc.update({'bookmarkedArticleIds': bookmarkedIds});
-      debugPrint('✅ Reader bookmarked articles updated');
+      debugPrint('✅ [READER BOOKMARK] Updated successfully');
     } catch (e, stackTrace) {
-      debugPrint('❌ Update reader bookmarked error: $e\n$stackTrace');
+      debugPrint('❌ [READER BOOKMARK] ERROR: $e');
+      debugPrint('❌ [READER BOOKMARK] Stack: $stackTrace');
+      rethrow;
     }
   }
 
+  // ==================== SHARE & UTILITIES ====================
+
   /// Share article
-  void _shareArticle() {
-    // TODO: Implement share functionality using share_plus package
-    debugPrint('🔗 Share article: ${_article.title}');
-    _showError('Share feature coming soon!');
+  void _shareArticle() async {
+    if (_isLoadingActions) {
+      debugPrint('⚠️ [SHARE] Action already in progress');
+      return;
+    }
+
+    debugPrint('🔍 [SHARE] Starting share...');
+    debugPrint('🔍 [SHARE] Article: ${_article.title}');
+
+    setState(() => _isLoadingActions = true);
+
+    try {
+      await ShareService.shareArticle(
+        context: context,
+        title: _article.title,
+        author: _article.authorName,
+        articleId: _article.id,
+        coverImage: _article.coverImage ?? '',
+      );
+      debugPrint('✅ [SHARE] Share completed');
+    } catch (e, stackTrace) {
+      debugPrint('❌ [SHARE] ERROR: $e');
+      debugPrint('❌ [SHARE] Stack: $stackTrace');
+      if (mounted) {
+        _showError('Failed to share article');
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _isLoadingActions = false);
+      }
+    }
   }
 
-  /// Show login required dialog
+  /// Show login required dialog - ✅ ADD mounted guard
   void _showLoginRequiredDialog() {
+    if (!mounted) return; // ✅ Prevent dialog on disposed widget
+
     showDialog(
       context: context,
       builder: (context) => AlertDialog(
@@ -216,6 +662,7 @@ class _ArticleDetailPageState extends State<ArticleDetailPage> {
           ),
           ElevatedButton(
             onPressed: () {
+              if (!mounted) return; // ✅ Guard before navigation
               Navigator.pop(context);
               Navigator.pushNamed(context, '/login');
             },
@@ -226,12 +673,24 @@ class _ArticleDetailPageState extends State<ArticleDetailPage> {
     );
   }
 
+  /// Show error SnackBar
   void _showError(String message) {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(message), backgroundColor: Colors.red),
+      SnackBar(
+        content: Text(message),
+        backgroundColor: Colors.red,
+        duration: const Duration(seconds: 3),
+        action: SnackBarAction(
+          label: 'Dismiss',
+          textColor: Colors.white,
+          onPressed: () {},
+        ),
+      ),
     );
   }
+
+  // ==================== UI BUILD METHODS ====================
 
   @override
   Widget build(BuildContext context) {
@@ -334,18 +793,20 @@ class _ArticleDetailPageState extends State<ArticleDetailPage> {
     }
 
     return ClipRRect(
-      child: Image.network(
-        _article.coverImage!,
+      borderRadius: BorderRadius.circular(12),
+      child: CachedNetworkImage(
+        imageUrl: _article.coverImage ?? '',
         height: height * 0.3,
         width: double.infinity,
         fit: BoxFit.cover,
-        errorBuilder: (context, error, stackTrace) {
-          return Container(
-            height: height * 0.3,
-            color: Colors.grey[200],
-            child: const Icon(Icons.broken_image, size: 50, color: Colors.grey),
-          );
-        },
+        placeholder: (context, url) => Container(
+          color: Colors.grey[200],
+          child: const Center(child: CircularProgressIndicator()),
+        ),
+        errorWidget: (context, url, error) => Container(
+          color: Colors.grey[200],
+          child: const Icon(Icons.broken_image, size: 50, color: Colors.grey),
+        ),
       ),
     );
   }
@@ -447,7 +908,7 @@ class _ArticleDetailPageState extends State<ArticleDetailPage> {
     return Column(
       children: [
         GestureDetector(
-          onTap: _toggleLike,
+          onTap: _isLoadingActions ? null : _toggleLike,
           child: Icon(
             _isLiked ? Icons.favorite : Icons.favorite_border,
             color: _isLiked ? Colors.red : Colors.grey[700],
@@ -469,7 +930,7 @@ class _ArticleDetailPageState extends State<ArticleDetailPage> {
     return Column(
       children: [
         GestureDetector(
-          onTap: _toggleBookmark,
+          onTap: _isLoadingActions ? null : _toggleBookmark,
           child: Icon(
             _isBookmarked ? Icons.bookmark : Icons.bookmark_border,
             color: _isBookmarked ? Colors.blue : Colors.grey[700],
@@ -527,23 +988,27 @@ class _ArticleDetailPageState extends State<ArticleDetailPage> {
             onPressed: _isLoadingActions ? null : _toggleBookmark,
             icon: Icon(_isBookmarked ? Icons.bookmark : Icons.bookmark_border),
             color: _isBookmarked ? Colors.blue : null,
+            tooltip: 'Save Article',
           ),
           const SizedBox(width: 8),
 
-          // ✅ Share Button (Updated)
+          // Share Button
           IconButton.filledTonal(
-            // In your ArticleDetailPage
-            onPressed: () async {
-              await ShareService.shareArticle(
-                title: _article.title,
-                author: _article.authorName,
-                articleId: _article.id,
-                coverImage: _article.coverImage ?? '',
-              );
-            },
+            onPressed: _isLoadingActions ? null : _shareArticle,
             icon: const Icon(Icons.share),
             tooltip: 'Share Article',
           ),
+
+          // ✅ DELETE BUTTON - Only visible to article author (using helper)
+          if (_article.isAuthor(_currentUserId)) ...[
+            IconButton.filledTonal(
+              onPressed: _isLoadingActions ? null : _deleteArticle,
+              icon: const Icon(Icons.delete_outline),
+              color: Colors.red,
+              tooltip: 'Delete Article',
+            ),
+            const SizedBox(width: 8),
+          ],
 
           const Spacer(),
 

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart' hide User;
 import 'package:image_picker/image_picker.dart';
+import 'package:pixelpost_using_flutter/models/article.dart';
 import 'package:pixelpost_using_flutter/models/user.dart';
 import 'package:pixelpost_using_flutter/models/author.dart';
 import 'package:pixelpost_using_flutter/models/reader.dart';
@@ -24,15 +25,15 @@ class _ProfilePageState extends State<ProfilePage> {
   bool _isLoading = true;
   String? _errorMessage;
   File? _selectedImage;
-  File? _compressedImage; // ✅ Track compressed image separately
+  File? _compressedImage;
   bool _isEditing = false;
   bool _isSaving = false;
+  bool _isTempImage = false; // ✅ Track temp image for cleanup
 
   final TextEditingController _nameController = TextEditingController();
   final TextEditingController _bioController = TextEditingController();
   final TextEditingController _socialLinksController = TextEditingController();
   StreamSubscription<DocumentSnapshot>? _userSubscription;
-
   final String? _userId = FirebaseAuth.instance.currentUser?.uid;
 
   @override
@@ -41,9 +42,39 @@ class _ProfilePageState extends State<ProfilePage> {
     _loadUserProfile();
   }
 
+  // ==================== UTILITY HELPERS ====================
+
+  /// ✅ Safe setState wrapper (prevents "setState after dispose" errors)
+  bool _safeSetState(VoidCallback fn) {
+    if (!mounted) return false;
+    setState(fn);
+    return true;
+  }
+
+  /// ✅ Show error SnackBar
+  void _showError(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(message),
+        backgroundColor: Colors.red,
+        duration: const Duration(seconds: 3),
+        action: SnackBarAction(
+          label: 'Dismiss',
+          textColor: Colors.white,
+          onPressed: () {},
+        ),
+      ),
+    );
+  }
+
+  // ==================== PROFILE LOADING ====================
+
   void _loadUserProfile() {
+    _userSubscription?.cancel();
+
     if (_userId == null) {
-      setState(() {
+      _safeSetState(() {
         _errorMessage = 'Please sign in to view profile';
         _isLoading = false;
       });
@@ -60,7 +91,7 @@ class _ProfilePageState extends State<ProfilePage> {
 
             try {
               if (!snapshot.exists) {
-                setState(() {
+                _safeSetState(() {
                   _errorMessage = 'User profile not found';
                   _isLoading = false;
                 });
@@ -70,6 +101,7 @@ class _ProfilePageState extends State<ProfilePage> {
               final data = snapshot.data() as Map<String, dynamic>;
               final role = data['role'] as String?;
 
+              // ✅ TRADITIONAL IF-ELSE (compatible with Dart 2.19+)
               if (role == UserRole.author.value) {
                 _currentUser = Author.fromMap(data, documentId: snapshot.id);
               } else if (role == UserRole.reader.value) {
@@ -78,28 +110,34 @@ class _ProfilePageState extends State<ProfilePage> {
                 _currentUser = Reader.fromMap(data, documentId: snapshot.id);
               }
 
-              _nameController.text = _currentUser!.name;
-              if (_currentUser is Author) {
-                _bioController.text = (_currentUser as Author).bio ?? '';
-                _socialLinksController.text =
-                    (_currentUser as Author).socialLinks ?? '';
+              // ✅ Null-safe access with traditional casting
+              if (_currentUser != null) {
+                _nameController.text = _currentUser!.name;
+
+                if (_currentUser is Author) {
+                  final author = _currentUser as Author; // ✅ Explicit cast
+                  _bioController.text = author.bio ?? '';
+                  _socialLinksController.text = author.socialLinks ?? '';
+                }
               }
 
-              setState(() {
+              _safeSetState(() {
                 _isLoading = false;
                 _errorMessage = null;
               });
-            } catch (e) {
-              setState(() {
+            } catch (e, stack) {
+              debugPrint('❌ Error loading user: $e');
+              debugPrint('❌ Stack: $stack');
+              _safeSetState(() {
                 _errorMessage = 'Error loading profile';
                 _isLoading = false;
               });
-              debugPrint('Error loading user: $e');
             }
           },
           onError: (error) {
             if (!mounted) return;
-            setState(() {
+            debugPrint('❌ Firestore error: $error');
+            _safeSetState(() {
               _errorMessage = _getReadableError(error);
               _isLoading = false;
             });
@@ -107,73 +145,144 @@ class _ProfilePageState extends State<ProfilePage> {
         );
   }
 
+  Future<void> _refreshProfile() async {
+    if (!mounted) return;
+    _safeSetState(() => _isLoading = true);
+    await _userSubscription?.cancel();
+    _loadUserProfile();
+  }
+
+  // ==================== IMAGE HANDLING (OPTIMIZED) ====================
+
+  /// ✅ Unified image picker handler
+  Future<void> _handleImagePick(ImageSource source) async {
+    try {
+      final picker = ImagePicker();
+      final pickedFile = await picker.pickImage(source: source);
+      if (pickedFile != null && mounted) {
+        await _processSelectedImage(File(pickedFile.path));
+      }
+    } catch (e) {
+      debugPrint('❌ Image pick error: $e');
+      if (mounted) _showError('Failed to select image');
+    }
+  }
+
+  /// ✅ Process selected image (compression + state update)
+  Future<void> _processSelectedImage(File originalFile) async {
+    if (!mounted) return;
+    _safeSetState(() => _isLoading = true);
+
+    try {
+      final compressedFile = await _compressImage(originalFile);
+      if (!mounted) return;
+
+      _safeSetState(() {
+        _selectedImage = originalFile;
+        _compressedImage = compressedFile;
+        _isTempImage = compressedFile != originalFile; // ✅ Track temp file
+        _isLoading = false;
+      });
+    } catch (e) {
+      debugPrint('❌ Image processing error: $e');
+      if (mounted) {
+        _safeSetState(() => _isLoading = false);
+        _showError('Failed to process image');
+      }
+    }
+  }
+
+  /// ✅ Compress image (stub - implement with flutter_image_compress for production)
+  Future<File> _compressImage(File file) async {
+    final fileSize = await file.length();
+    if (fileSize < 500 * 1024) return file; // < 500KB, no compression needed
+
+    debugPrint(
+      '⚠️ Compression not implemented - add flutter_image_compress package',
+    );
+    return file; // Return original for now
+  }
+
+  /// ✅ Show image source options
+  void _showImageSourceOptions() {
+    showModalBottomSheet(
+      context: context,
+      builder: (context) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.photo_library),
+              title: const Text('Choose from Gallery'),
+              onTap: () {
+                Navigator.pop(context);
+                _handleImagePick(ImageSource.gallery);
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.camera_alt),
+              title: const Text('Take a Photo'),
+              onTap: () {
+                Navigator.pop(context);
+                _handleImagePick(ImageSource.camera);
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  // ==================== PROFILE EDITING ====================
+
   void _toggleEditMode() async {
     if (_isEditing && _currentUser != null) {
-      setState(() {
+      _safeSetState(() {
         _isSaving = true;
         _isLoading = true;
       });
       try {
         await _saveProfileChanges();
-        if (mounted) setState(() => _isEditing = false);
+        _safeSetState(() => _isEditing = false);
       } catch (e) {
-        debugPrint('Save error: $e');
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text('Failed to save: $e'),
-              backgroundColor: Colors.red,
-            ),
-          );
-        }
+        debugPrint('❌ Save error: $e');
+        _showError('Failed to save: $e');
       } finally {
-        if (mounted) {
-          setState(() {
-            _isSaving = false;
-            _isLoading = false;
-          });
-        }
+        _safeSetState(() {
+          _isSaving = false;
+          _isLoading = false;
+        });
       }
     } else {
       _nameController.text = _currentUser?.name ?? '';
+
+      // ✅ COMPATIBLE CASTING
       if (_currentUser is Author) {
-        _bioController.text = (_currentUser as Author).bio ?? '';
-        _socialLinksController.text =
-            (_currentUser as Author).socialLinks ?? '';
+        final author = _currentUser as Author;
+        _bioController.text = author.bio ?? '';
+        _socialLinksController.text = author.socialLinks ?? '';
       }
-      setState(() => _isEditing = true);
+
+      _safeSetState(() => _isEditing = true);
     }
   }
 
-  /// Save profile changes - with non-blocking image upload
+  /// ✅ Save profile changes
   Future<void> _saveProfileChanges() async {
     final userId = FirebaseAuth.instance.currentUser?.uid;
-
-    if (_currentUser == null) throw Exception('No user data');
-    if (userId == null) throw Exception('Not authenticated');
-
-    String? imageUrl;
-    bool imageUploadFailed = false;
-
-    // ✅ Try to upload image if selected (compressed or original)
-    final imageToUpload = _compressedImage ?? _selectedImage;
-    if (imageToUpload != null) {
-      imageUrl = await _uploadProfileImage(userId, imageToUpload);
-      imageUploadFailed = imageUrl == null;
-
-      if (imageUploadFailed) {
-        debugPrint(
-          '⚠️ Image upload failed, but continuing with profile save...',
-        );
-      }
+    if (_currentUser == null || userId == null) {
+      throw Exception('Invalid state');
     }
 
-    // Create updated user object (with or without new image)
-    final User updatedUser;
+    String? imageUrl;
+    final imageToUpload = _compressedImage ?? _selectedImage;
 
-    if (_currentUser is Author) {
-      final author = _currentUser as Author;
-      updatedUser = author.copyWith(
+    if (imageToUpload != null) {
+      imageUrl = await _uploadProfileImage(userId, imageToUpload);
+    }
+
+    final updatedUser = switch (_currentUser) {
+      Author author => author.copyWith(
         name: _nameController.text.trim(),
         bio: _bioController.text.trim().isNotEmpty
             ? _bioController.text.trim()
@@ -181,391 +290,432 @@ class _ProfilePageState extends State<ProfilePage> {
         socialLinks: _socialLinksController.text.trim().isNotEmpty
             ? _socialLinksController.text.trim()
             : null,
-        // Keep old image if new upload failed
         profileImage: imageUrl ?? author.profileImage,
-      );
-    } else if (_currentUser is Reader) {
-      final reader = _currentUser as Reader;
-      updatedUser = reader.copyWith(
+      ),
+      Reader reader => reader.copyWith(
         name: _nameController.text.trim(),
         profileImage: imageUrl ?? reader.profileImage,
-      );
-    } else {
-      throw Exception('Unknown user type');
-    }
+      ),
+      _ => throw Exception('Unknown user type'),
+    };
 
-    // Update Firestore (this always executes regardless of image upload)
     await FirebaseFirestore.instance
         .collection('users')
         .doc(userId)
         .update(updatedUser.toMap());
 
-    // Update local state
-    if (mounted) {
-      setState(() {
-        _currentUser = updatedUser;
-        // ✅ Clear selected/compressed images after successful upload
-        if (imageUrl != null) {
-          _selectedImage = null;
-          _compressedImage = null;
-        }
-      });
-    }
-
-    // Show appropriate message
-    if (mounted) {
-      if (imageToUpload != null && imageUploadFailed) {
-        // Image failed but text saved
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text(
-              'Profile saved, but image upload failed. Tap image to retry.',
-            ),
-            backgroundColor: Colors.orange,
-            duration: Duration(seconds: 3),
-          ),
-        );
-      } else {
-        // Everything succeeded
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Profile updated successfully'),
-            backgroundColor: Colors.green,
-          ),
-        );
+    if (!mounted) return;
+    _safeSetState(() {
+      _currentUser = updatedUser;
+      if (imageUrl != null) {
+        _selectedImage = null;
+        _compressedImage = null;
+        _isTempImage = false;
       }
-    }
+    });
+
+    if (!mounted) return;
+    final message = (imageToUpload != null && imageUrl == null)
+        ? 'Profile saved, but image upload failed'
+        : 'Profile updated successfully';
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(message),
+        backgroundColor: imageUrl == null ? Colors.orange : Colors.green,
+      ),
+    );
   }
 
-  /// Upload profile image to Cloudinary with better handling
+  /// ✅ Upload profile image to Cloudinary
   Future<String?> _uploadProfileImage(String userId, File imageFile) async {
     try {
-      debugPrint('🟢 Starting profile image upload...');
-
-      // Check file size first
       final fileSize = await imageFile.length();
-      debugPrint('📁 File size: ${(fileSize / 1024).toStringAsFixed(2)} KB');
+      if (fileSize > 10 * 1024 * 1024) throw Exception('Image too large');
 
-      if (fileSize > 10 * 1024 * 1024) {
-        // > 10MB
-        throw Exception('Image too large. Please choose a smaller image.');
-      }
-
-      // Try upload with longer timeout (20 seconds for large files)
       final imageUrl = await CloudinaryService.uploadArticleCover(imageFile)
           .timeout(
             const Duration(seconds: 20),
-            onTimeout: () {
-              throw TimeoutException(
-                'Upload took too long. Check your internet speed.',
-              );
-            },
+            onTimeout: () => throw TimeoutException('Upload timeout'),
           );
 
-      if (imageUrl != null && imageUrl.isNotEmpty) {
-        debugPrint('🟢 Profile image uploaded: $imageUrl');
-        return imageUrl;
-      } else {
-        throw Exception('Upload failed - empty URL returned');
-      }
-    } on TimeoutException catch (e) {
-      debugPrint('🔴 Upload timeout: $e');
-      return null; // Return null so profile still saves
+      return (imageUrl != null && imageUrl.isNotEmpty) ? imageUrl : null;
     } catch (e) {
       debugPrint('🔴 Upload error: $e');
-      return null; // Return null so profile still saves
+      return null; // Allow profile save to continue
     }
   }
 
-  /// ✅ Compress image to reduce upload time - NOW INTEGRATED
-  Future<File> _compressImage(File file) async {
-    // If file is small enough, return as-is
-    final fileSize = await file.length();
-    if (fileSize < 500 * 1024) {
-      debugPrint(
-        '✅ File already small: ${(fileSize / 1024).toStringAsFixed(1)}KB',
-      );
-      return file; // < 500KB
-    }
+  // ==================== ARTICLES SECTION (OPTIMIZED) ====================
 
-    try {
-      debugPrint(
-        '🔄 Compressing image: ${(fileSize / 1024).toStringAsFixed(1)}KB',
-      );
-
-      // ✅ TODO: Add flutter_image_compress package for production
-      // For now, return original but log that compression is recommended
-      debugPrint(
-        '⚠️ Compression not implemented - add flutter_image_compress package',
-      );
-
-      // Future implementation:
-      // return await FlutterImageCompress.compressWithFile(
-      //   file.absolute.path,
-      //   quality: 70,
-      //   minWidth: 800,
-      //   minHeight: 800,
-      // );
-
-      return file;
-    } catch (e) {
-      debugPrint('Compression failed, using original: $e');
-      return file;
-    }
-  }
-
-  /// ✅ Pick image from gallery WITH compression
-  Future<void> _pickImage() async {
-    try {
-      final picker = ImagePicker();
-      final pickedFile = await picker.pickImage(source: ImageSource.gallery);
-
-      if (pickedFile != null && mounted) {
-        final originalFile = File(pickedFile.path);
-
-        // ✅ Show loading indicator during compression
-        setState(() => _isLoading = true);
-
-        // ✅ Compress the image before using it
-        final compressedFile = await _compressImage(originalFile);
-
-        if (mounted) {
-          setState(() {
-            _selectedImage = originalFile;
-            _compressedImage = compressedFile;
-            _isLoading = false;
-          });
-        }
-      }
-    } catch (e) {
-      debugPrint('Error picking image: $e');
-      if (mounted) {
-        setState(() => _isLoading = false);
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Failed to pick image'),
-            backgroundColor: Colors.red,
-          ),
-        );
-      }
-    }
-  }
-
-  /// ✅ Take photo WITH compression
-  Future<void> _takePhoto() async {
-    try {
-      final picker = ImagePicker();
-      final pickedFile = await picker.pickImage(source: ImageSource.camera);
-
-      if (pickedFile != null && mounted) {
-        final originalFile = File(pickedFile.path);
-
-        // ✅ Show loading indicator during compression
-        setState(() => _isLoading = true);
-
-        // ✅ Compress the image before using it
-        final compressedFile = await _compressImage(originalFile);
-
-        if (mounted) {
-          setState(() {
-            _selectedImage = originalFile;
-            _compressedImage = compressedFile;
-            _isLoading = false;
-          });
-        }
-      }
-    } catch (e) {
-      debugPrint('Error taking photo: $e');
-      if (mounted) {
-        setState(() => _isLoading = false);
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Failed to take photo'),
-            backgroundColor: Colors.red,
-          ),
-        );
-      }
-    }
-  }
-
-  void _showImageSourceOptions() {
-    showModalBottomSheet(
-      context: context,
-      builder: (context) {
-        return SafeArea(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              ListTile(
-                leading: const Icon(Icons.photo_library),
-                title: const Text('Choose from Gallery'),
-                onTap: () {
-                  Navigator.pop(context);
-                  _pickImage();
-                },
-              ),
-              ListTile(
-                leading: const Icon(Icons.camera_alt),
-                title: const Text('Take a Photo'),
-                onTap: () {
-                  Navigator.pop(context);
-                  _takePhoto();
-                },
-              ),
-            ],
-          ),
-        );
-      },
-    );
-  }
-
-  Future<void> _signOut() async {
-    try {
-      await FirebaseAuth.instance.signOut();
-      Navigator.of(context).pushNamedAndRemoveUntil('/', (route) => false);
-    } catch (e) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('Failed to sign out')));
-    }
-  }
-
-  void _navigateToWriteArticle() {
-    Navigator.of(
-      context,
-    ).push(MaterialPageRoute(builder: (context) => const WriteArticlePage()));
-  }
-
-  Widget _buildAuthorStats(Author author) {
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: Colors.blue[50],
-        borderRadius: BorderRadius.circular(12),
-      ),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceAround,
-        children: [
-          _buildStatItem(
-            icon: Icons.article,
-            label: 'Articles',
-            value: author.articleIds.length.toString(),
-          ),
-          _buildStatItem(
-            icon: Icons.visibility,
-            label: 'Views',
-            value: _formatNumber(author.totalViews),
-          ),
-          _buildStatItem(
-            icon: Icons.favorite,
-            label: 'Likes',
-            value: _formatNumber(author.totalLikes),
-          ),
-          _buildStatItem(
-            icon: Icons.people,
-            label: 'Followers',
-            value: _formatNumber(author.followerCount),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildReaderStats(Reader reader) {
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: Colors.green[50],
-        borderRadius: BorderRadius.circular(12),
-      ),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceAround,
-        children: [
-          _buildStatItem(
-            icon: Icons.menu_book,
-            label: 'Read',
-            value: reader.readArticleIds.length.toString(),
-          ),
-          _buildStatItem(
-            icon: Icons.bookmark,
-            label: 'Saved',
-            value: reader.bookmarkedArticleIds.length.toString(),
-          ),
-          _buildStatItem(
-            icon: Icons.people,
-            label: 'Following',
-            value: reader.followingAuthorIds.length.toString(),
-          ),
-          _buildStatItem(
-            icon: Icons.favorite,
-            label: 'Liked',
-            value: reader.likedArticleIds.length.toString(),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildStatItem({
-    required IconData icon,
-    required String label,
-    required String value,
-  }) {
-    return Column(
-      children: [
-        Icon(icon, color: Colors.blue[700], size: 24),
-        const SizedBox(height: 4),
-        Text(
-          value,
-          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-        ),
-        Text(label, style: const TextStyle(fontSize: 12, color: Colors.grey)),
-      ],
-    );
-  }
-
-  Widget _buildQuickActions() {
+  Widget _buildMyArticlesSection() {
+    final isOwner = _currentUser?.id == _userId;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         const MyText(
-          text: "Quick Actions",
+          text: "My Articles",
           fontsize: 20,
           fontWeight: FontWeight.w600,
         ),
         const SizedBox(height: 12),
-        Wrap(
-          spacing: 12,
-          runSpacing: 12,
-          children: [
-            if (_currentUser is Author)
-              ActionChip(
-                avatar: const Icon(Icons.add, size: 18),
-                label: const Text('Write Article'),
-                onPressed: _navigateToWriteArticle,
-              ),
-            if (_currentUser is Reader)
-              ActionChip(
-                avatar: const Icon(Icons.explore, size: 18),
-                label: const Text('Explore'),
-                onPressed: () {
-                  Navigator.of(context).popUntil((route) => route.isFirst);
-                },
-              ),
-            ActionChip(
-              avatar: const Icon(Icons.settings, size: 18),
-              label: const Text('Settings'),
-              onPressed: () {},
-            ),
-            ActionChip(
-              avatar: const Icon(Icons.help, size: 18),
-              label: const Text('Help & Support'),
-              onPressed: () {},
-            ),
-          ],
+        SizedBox(
+          height: 220,
+          child: StreamBuilder<QuerySnapshot>(
+            stream: _getArticlesQuery(isOwner),
+            builder: (context, snapshot) {
+              if (snapshot.connectionState == ConnectionState.waiting) {
+                return const Center(child: CircularProgressIndicator());
+              }
+              if (snapshot.hasError) {
+                return Center(child: Text('Error: ${snapshot.error}'));
+              }
+
+              final articles =
+                  snapshot.data?.docs
+                      .map((doc) => Article.fromFirestore(doc))
+                      .whereType<Article>()
+                      .toList() ??
+                  [];
+              if (articles.isEmpty) {
+                return Center(
+                  child: Text(
+                    isOwner
+                        ? 'No articles yet\nTap + to create!'
+                        : 'No published articles',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: Colors.grey[600]),
+                  ),
+                );
+              }
+
+              return ListView.builder(
+                scrollDirection: Axis.horizontal,
+                itemCount: articles.length,
+                itemBuilder: (context, index) =>
+                    _buildArticleCard(articles[index], isOwner),
+              );
+            },
+          ),
         ),
       ],
     );
+  }
+
+  Stream<QuerySnapshot> _getArticlesQuery(bool isOwner) {
+    var query = FirebaseFirestore.instance
+        .collection('articles')
+        .where('authorId', isEqualTo: _userId)
+        .orderBy('uploadedTime', descending: true);
+    if (!isOwner) query = query.where('status', isEqualTo: 'published');
+    return query.snapshots();
+  }
+
+  Widget _buildArticleCard(Article article, bool isOwner) {
+    return Container(
+      width: 160,
+      margin: const EdgeInsets.only(right: 12),
+      child: Card(
+        clipBehavior: Clip.antiAlias,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: article.coverImage?.isNotEmpty == true
+                  ? Image.network(
+                      article.coverImage!,
+                      width: double.infinity,
+                      height: 100,
+                      fit: BoxFit.cover,
+                      errorBuilder: (_, _, _) =>
+                          Container(color: Colors.grey[200]),
+                    )
+                  : Container(color: Colors.grey[200]),
+            ),
+            Padding(
+              padding: const EdgeInsets.all(8),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    article.title,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w600,
+                      fontSize: 14,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  if (isOwner) _buildStatusBadge(article.status.value),
+                ],
+              ),
+            ),
+            if (isOwner)
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                child: Row(
+                  children: [
+                    if (article.isDraft)
+                      IconButton(
+                        icon: const Icon(
+                          Icons.publish,
+                          size: 18,
+                          color: Colors.green,
+                        ),
+                        onPressed: () => _publishArticle(article),
+                        tooltip: 'Publish',
+                        padding: EdgeInsets.zero,
+                        constraints: const BoxConstraints(),
+                      ),
+                    IconButton(
+                      icon: const Icon(Icons.edit, size: 18),
+                      onPressed: () => _editArticle(article),
+                      tooltip: 'Edit',
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints(),
+                    ),
+                  ],
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildStatusBadge(String status) {
+    final color = switch (status) {
+      'published' => Colors.green,
+      'draft' => Colors.orange,
+      'archived' => Colors.red,
+      _ => Colors.grey,
+    };
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      decoration: BoxDecoration(
+        color: color.withOpacity(0.1),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: color.withOpacity(0.5)),
+      ),
+      child: Text(
+        status.toUpperCase(),
+        style: TextStyle(
+          color: color,
+          fontSize: 9,
+          fontWeight: FontWeight.bold,
+        ),
+      ),
+    );
+  }
+
+  Future<void> _publishArticle(Article article) async {
+    if (!mounted) return;
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Publish Article?'),
+        content: const Text('This will make it visible to everyone.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Publish'),
+          ),
+        ],
+      ),
+    );
+    if (confirm == true && mounted) {
+      try {
+        await FirebaseFirestore.instance
+            .collection('articles')
+            .doc(article.id)
+            .update({'status': 'published'});
+        if (mounted) {
+          ScaffoldMessenger.of(
+            context,
+          ).showSnackBar(const SnackBar(content: Text('Published!')));
+        }
+      } catch (e) {
+        if (mounted) _showError('Failed to publish: $e');
+      }
+    }
+  }
+
+  void _editArticle(Article article) {
+    // TODO: Navigate to WriteArticlePage with article data
+    // Navigator.push(context, MaterialPageRoute(builder: (_) => WriteArticlePage(articleToEdit: article)));
+  }
+
+  // ==================== UI BUILDERS (OPTIMIZED) ====================
+
+  Widget _buildBody(double height) {
+    if (_isLoading && _currentUser == null) return _buildLoadingState();
+    if (_errorMessage != null && _currentUser == null) {
+      return _buildErrorState();
+    }
+    if (_currentUser == null) return _buildEmptyState();
+    return _buildProfileContent(height);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final height = MediaQuery.sizeOf(context).height;
+    return Scaffold(
+      backgroundColor: Colors.white,
+      body: RefreshIndicator(
+        onRefresh: _refreshProfile,
+        child: SafeArea(child: _buildBody(height)),
+      ),
+      floatingActionButton: _buildFloatingActionButton(),
+    );
+  }
+
+  Widget _buildFloatingActionButton() {
+    // ✅ Uses existing _currentUser - no Consumer needed
+    if (_currentUser is Author) {
+      return FloatingActionButton.extended(
+        heroTag: 'write_article_fab',
+        onPressed: _navigateToWriteArticle,
+        backgroundColor: const Color.fromARGB(255, 100, 125, 255),
+        icon: const Icon(Icons.add, color: Colors.white),
+        label: const Text("Write", style: TextStyle(color: Colors.white)),
+      );
+    }
+    return const SizedBox();
+  }
+
+  Widget _buildLoadingState() => const Center(
+    child: Column(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        SizedBox(height: 100),
+        CircularProgressIndicator(),
+        SizedBox(height: 16),
+        Text('Loading your profile...'),
+      ],
+    ),
+  );
+
+  Widget _buildErrorState() => Center(
+    child: Padding(
+      padding: const EdgeInsets.all(20.0),
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          const Icon(Icons.error_outline, size: 60, color: Colors.red),
+          const SizedBox(height: 16),
+          Text(
+            _errorMessage ?? 'Failed to load profile',
+            textAlign: TextAlign.center,
+          ),
+          const SizedBox(height: 20),
+          ElevatedButton(
+            onPressed: _refreshProfile,
+            child: const Text('Try Again'),
+          ),
+        ],
+      ),
+    ),
+  );
+
+  Widget _buildEmptyState() => Center(
+    child: Column(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        Icon(Icons.person_off, size: 80, color: Colors.grey[300]),
+        const SizedBox(height: 16),
+        const Text(
+          'No profile found',
+          style: TextStyle(fontSize: 20, fontWeight: FontWeight.w600),
+        ),
+        const SizedBox(height: 8),
+        const Text('Please sign in to view your profile'),
+        const SizedBox(height: 20),
+        MyButton(
+          onTap: () => Navigator.of(context).pushNamed('/login'),
+          child: const MyText(text: 'Sign In'),
+        ),
+      ],
+    ),
+  );
+
+  Widget _buildProfileContent(double height) => SafeArea(
+    child: SingleChildScrollView(
+      child: Padding(
+        padding: const EdgeInsets.all(16.0),
+        child: Column(
+          children: [
+            _buildProfileHeader(),
+            const SizedBox(height: 20),
+            _buildProfileInfo(),
+            const SizedBox(height: 24),
+            if (_currentUser is Author)
+              _buildAuthorStats(_currentUser as Author)
+            else if (_currentUser is Reader)
+              _buildReaderStats(_currentUser as Reader),
+            const SizedBox(height: 24),
+            if (_currentUser is Author) _buildMyArticlesSection(),
+            const SizedBox(height: 24),
+            _buildQuickActions(),
+            const SizedBox(height: 32),
+            SizedBox(
+              width: double.infinity,
+              child: OutlinedButton(
+                onPressed: _signOut,
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: Colors.red,
+                  side: const BorderSide(color: Colors.red),
+                ),
+                child: const Text('Sign Out'),
+              ),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+
+  Widget _buildProfileHeader() => Stack(
+    children: [
+      GestureDetector(
+        onTap: _isEditing ? _showImageSourceOptions : null,
+        child: CircleAvatar(
+          radius: 60,
+          backgroundColor: Colors.grey[200],
+          backgroundImage: _getProfileImage(),
+          child:
+              (_selectedImage == null &&
+                  _currentUser?.profileImage?.isEmpty != false)
+              ? const Icon(Icons.person, size: 60, color: Colors.grey)
+              : null,
+        ),
+      ),
+      if (_isEditing)
+        Positioned(
+          bottom: 0,
+          right: 0,
+          child: Container(
+            padding: const EdgeInsets.all(6),
+            decoration: BoxDecoration(
+              color: Colors.blue,
+              borderRadius: BorderRadius.circular(20),
+            ),
+            child: const Icon(Icons.camera_alt, size: 20, color: Colors.white),
+          ),
+        ),
+    ],
+  );
+
+  ImageProvider? _getProfileImage() {
+    if (_compressedImage != null) return FileImage(_compressedImage!);
+    if (_selectedImage != null) return FileImage(_selectedImage!);
+    if (_currentUser?.profileImage?.isNotEmpty == true) {
+      return NetworkImage(_currentUser!.profileImage!);
+    }
+    return null;
   }
 
   Widget _buildProfileInfo() {
@@ -603,7 +753,11 @@ class _ProfilePageState extends State<ProfilePage> {
             ),
             IconButton(
               icon: _isSaving
-                  ? const CircularProgressIndicator(strokeWidth: 2)
+                  ? const SizedBox(
+                      width: 24,
+                      height: 24,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
                   : Icon(_isEditing ? Icons.save : Icons.edit),
               onPressed: _isSaving ? null : _toggleEditMode,
               tooltip: _isEditing ? 'Save Changes' : 'Edit Profile',
@@ -617,41 +771,37 @@ class _ProfilePageState extends State<ProfilePage> {
     );
   }
 
-  Widget _buildAuthorBadge() {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-      decoration: BoxDecoration(
-        color: Colors.blue[100],
-        borderRadius: BorderRadius.circular(12),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          const Icon(Icons.verified, size: 14, color: Colors.blue),
-          const SizedBox(width: 4),
-          MyText(text: 'Author', fontsize: 12, color: Colors.blue[800]),
-        ],
-      ),
-    );
-  }
+  Widget _buildAuthorBadge() => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+    decoration: BoxDecoration(
+      color: Colors.blue[100],
+      borderRadius: BorderRadius.circular(12),
+    ),
+    child: const Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(Icons.verified, size: 14, color: Colors.blue),
+        SizedBox(width: 4),
+        MyText(text: 'Author', fontsize: 12, color: Colors.blue),
+      ],
+    ),
+  );
 
-  Widget _buildReaderBadge() {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-      decoration: BoxDecoration(
-        color: Colors.green[100],
-        borderRadius: BorderRadius.circular(12),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          const Icon(Icons.person, size: 14, color: Colors.green),
-          const SizedBox(width: 4),
-          MyText(text: 'Reader', fontsize: 12, color: Colors.green[800]),
-        ],
-      ),
-    );
-  }
+  Widget _buildReaderBadge() => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+    decoration: BoxDecoration(
+      color: Colors.green[100],
+      borderRadius: BorderRadius.circular(12),
+    ),
+    child: const Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(Icons.person, size: 14, color: Colors.green),
+        SizedBox(width: 4),
+        MyText(text: 'Reader', fontsize: 12, color: Colors.green),
+      ],
+    ),
+  );
 
   Widget _buildAuthorBioSection() {
     final author = _currentUser as Author;
@@ -668,7 +818,7 @@ class _ProfilePageState extends State<ProfilePage> {
               border: OutlineInputBorder(),
             ),
           )
-        else if (author.bio != null && author.bio!.isNotEmpty)
+        else if (author.bio?.isNotEmpty == true)
           MyText(text: author.bio!, fontsize: 16, color: Colors.grey[700]),
         const SizedBox(height: 12),
         if (_isEditing)
@@ -680,7 +830,7 @@ class _ProfilePageState extends State<ProfilePage> {
               border: OutlineInputBorder(),
             ),
           )
-        else if (author.socialLinks != null && author.socialLinks!.isNotEmpty)
+        else if (author.socialLinks?.isNotEmpty == true)
           Wrap(
             spacing: 8,
             children: [
@@ -697,211 +847,183 @@ class _ProfilePageState extends State<ProfilePage> {
     );
   }
 
-  Widget _buildUserDetails() {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          children: [
-            const Icon(Icons.email, size: 16, color: Colors.grey),
-            const SizedBox(width: 8),
-            Expanded(
-              child: MyText(
-                text: _currentUser!.email,
-                fontsize: 14,
-                color: Colors.grey[700],
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 8),
-        Row(
-          children: [
-            const Icon(Icons.calendar_today, size: 16, color: Colors.grey),
-            const SizedBox(width: 8),
-            MyText(
-              text: 'Joined ${_formatDate(_currentUser!.joinedDate)}',
+  Widget _buildUserDetails() => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Row(
+        children: [
+          const Icon(Icons.email, size: 16, color: Colors.grey),
+          const SizedBox(width: 8),
+          Expanded(
+            child: MyText(
+              text: _currentUser!.email,
               fontsize: 14,
               color: Colors.grey[700],
             ),
-          ],
-        ),
-      ],
-    );
-  }
+          ),
+        ],
+      ),
+      const SizedBox(height: 8),
+      Row(
+        children: [
+          const Icon(Icons.calendar_today, size: 16, color: Colors.grey),
+          const SizedBox(width: 8),
+          MyText(
+            text: 'Joined ${_formatDate(_currentUser!.joinedDate)}',
+            fontsize: 14,
+            color: Colors.grey[700],
+          ),
+        ],
+      ),
+    ],
+  );
 
-  Widget _buildProfileHeader() {
-    return Stack(
+  Widget _buildAuthorStats(Author author) => Container(
+    padding: const EdgeInsets.all(16),
+    decoration: BoxDecoration(
+      color: Colors.blue[50],
+      borderRadius: BorderRadius.circular(12),
+    ),
+    child: Row(
+      mainAxisAlignment: MainAxisAlignment.spaceAround,
       children: [
-        GestureDetector(
-          onTap: _isEditing ? _showImageSourceOptions : null,
-          child: CircleAvatar(
-            radius: 60,
-            backgroundColor: Colors.grey[200],
-            backgroundImage: _getProfileImage(),
-            child: _selectedImage == null && _currentUser?.profileImage == null
-                ? const Icon(Icons.person, size: 60, color: Colors.grey)
-                : null,
-          ),
+        _buildStatItem(
+          icon: Icons.article,
+          label: 'Articles',
+          value: author.articleIds.length.toString(),
         ),
-        if (_isEditing)
-          Positioned(
-            bottom: 0,
-            right: 0,
-            child: Container(
-              padding: const EdgeInsets.all(6),
-              decoration: BoxDecoration(
-                color: Colors.blue,
-                borderRadius: BorderRadius.circular(20),
-              ),
-              child: const Icon(
-                Icons.camera_alt,
-                size: 20,
-                color: Colors.white,
-              ),
-            ),
-          ),
+        _buildStatItem(
+          icon: Icons.visibility,
+          label: 'Views',
+          value: _formatNumber(author.totalViews),
+        ),
+        _buildStatItem(
+          icon: Icons.favorite,
+          label: 'Likes',
+          value: _formatNumber(author.totalLikes),
+        ),
+        _buildStatItem(
+          icon: Icons.people,
+          label: 'Followers',
+          value: _formatNumber(author.followerCount),
+        ),
       ],
-    );
-  }
+    ),
+  );
 
-  ImageProvider? _getProfileImage() {
-    // ✅ Prioritize compressed image for preview
-    if (_compressedImage != null) {
-      return FileImage(_compressedImage!);
-    }
-    if (_selectedImage != null) {
-      return FileImage(_selectedImage!);
-    }
-    if (_currentUser?.profileImage != null) {
-      return NetworkImage(_currentUser!.profileImage!);
-    }
-    return null;
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final size = MediaQuery.sizeOf(context);
-    final height = size.height;
-
-    return Scaffold(
-      backgroundColor: Colors.white,
-      body: _isLoading && _currentUser == null
-          ? _buildLoadingState(height)
-          : _errorMessage != null
-          ? _buildErrorState(height)
-          : _currentUser == null
-          ? _buildEmptyState(height)
-          : _buildProfileContent(height),
-    );
-  }
-
-  Widget _buildLoadingState(double height) {
-    return const Center(
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          CircularProgressIndicator(),
-          SizedBox(height: 16),
-          Text('Loading your profile...'),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildErrorState(double height) {
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(20.0),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            const Icon(Icons.error_outline, size: 60, color: Colors.red),
-            const SizedBox(height: 16),
-            Text(
-              _errorMessage ?? 'Failed to load profile',
-              textAlign: TextAlign.center,
-            ),
-            const SizedBox(height: 20),
-            ElevatedButton(
-              onPressed: _loadUserProfile,
-              child: const Text('Try Again'),
-            ),
-          ],
+  Widget _buildReaderStats(Reader reader) => Container(
+    padding: const EdgeInsets.all(16),
+    decoration: BoxDecoration(
+      color: Colors.green[50],
+      borderRadius: BorderRadius.circular(12),
+    ),
+    child: Row(
+      mainAxisAlignment: MainAxisAlignment.spaceAround,
+      children: [
+        _buildStatItem(
+          icon: Icons.menu_book,
+          label: 'Read',
+          value: reader.readArticleIds.length.toString(),
         ),
-      ),
-    );
-  }
+        _buildStatItem(
+          icon: Icons.bookmark,
+          label: 'Saved',
+          value: reader.bookmarkedArticleIds.length.toString(),
+        ),
+        _buildStatItem(
+          icon: Icons.people,
+          label: 'Following',
+          value: reader.followingAuthorIds.length.toString(),
+        ),
+        _buildStatItem(
+          icon: Icons.favorite,
+          label: 'Liked',
+          value: reader.likedArticleIds.length.toString(),
+        ),
+      ],
+    ),
+  );
 
-  Widget _buildEmptyState(double height) {
-    return Center(
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
+  Widget _buildStatItem({
+    required IconData icon,
+    required String label,
+    required String value,
+  }) => Column(
+    children: [
+      Icon(icon, color: Colors.blue[700], size: 24),
+      const SizedBox(height: 4),
+      Text(
+        value,
+        style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+      ),
+      Text(label, style: const TextStyle(fontSize: 12, color: Colors.grey)),
+    ],
+  );
+
+  Widget _buildQuickActions() => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      const MyText(
+        text: "Quick Actions",
+        fontsize: 20,
+        fontWeight: FontWeight.w600,
+      ),
+      const SizedBox(height: 12),
+      Wrap(
+        spacing: 12,
+        runSpacing: 12,
         children: [
-          Icon(Icons.person_off, size: 80, color: Colors.grey[300]),
-          const SizedBox(height: 16),
-          const Text(
-            'No profile found',
-            style: TextStyle(fontSize: 20, fontWeight: FontWeight.w600),
+          if (_currentUser is Author)
+            ActionChip(
+              avatar: const Icon(Icons.add, size: 18),
+              label: const Text('Write Article'),
+              onPressed: _navigateToWriteArticle,
+            ),
+          if (_currentUser is Reader)
+            ActionChip(
+              avatar: const Icon(Icons.explore, size: 18),
+              label: const Text('Explore'),
+              onPressed: () =>
+                  Navigator.of(context).popUntil((route) => route.isFirst),
+            ),
+          const ActionChip(
+            avatar: Icon(Icons.settings, size: 18),
+            label: Text('Settings'),
+            onPressed: null,
           ),
-          const SizedBox(height: 8),
-          const Text('Please sign in to view your profile'),
-          const SizedBox(height: 20),
-          MyButton(
-            onTap: () {
-              Navigator.of(context).pushNamed('/login');
-            },
-            child: const MyText(text: 'Sign In'),
+          const ActionChip(
+            avatar: Icon(Icons.help, size: 18),
+            label: Text('Help & Support'),
+            onPressed: null,
           ),
         ],
       ),
-    );
-  }
+    ],
+  );
 
-  Widget _buildProfileContent(double height) {
-    return SafeArea(
-      child: SingleChildScrollView(
-        child: Padding(
-          padding: const EdgeInsets.all(16.0),
-          child: Column(
-            children: [
-              _buildProfileHeader(),
-              const SizedBox(height: 20),
-              _buildProfileInfo(),
-              const SizedBox(height: 24),
-              if (_currentUser is Author)
-                _buildAuthorStats(_currentUser as Author)
-              else if (_currentUser is Reader)
-                _buildReaderStats(_currentUser as Reader),
-              const SizedBox(height: 24),
-              _buildQuickActions(),
-              const SizedBox(height: 32),
-              SizedBox(
-                width: double.infinity,
-                child: OutlinedButton(
-                  onPressed: _signOut,
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: Colors.red,
-                    side: const BorderSide(color: Colors.red),
-                  ),
-                  child: const Text('Sign Out'),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
+  // ==================== NAVIGATION & CLEANUP ====================
+
+  void _navigateToWriteArticle() => Navigator.of(
+    context,
+  ).push(MaterialPageRoute(builder: (context) => const WriteArticlePage()));
+
+  Future<void> _signOut() async {
+    try {
+      await FirebaseAuth.instance.signOut();
+      if (mounted) {
+        Navigator.of(context).pushNamedAndRemoveUntil('/', (route) => false);
+      }
+    } catch (e) {
+      if (mounted) _showError('Failed to sign out');
+    }
   }
 
   @override
   void dispose() {
-    // ✅ Clean up compressed image file if it exists
-    if (_compressedImage != null &&
-        _compressedImage!.path.contains('compressed')) {
+    // ✅ Clean up temp image file safely
+    if (_isTempImage && _compressedImage != null) {
       _compressedImage!.delete().catchError((_) {});
     }
-
     _userSubscription?.cancel();
     _nameController.dispose();
     _bioController.dispose();
@@ -910,18 +1032,14 @@ class _ProfilePageState extends State<ProfilePage> {
   }
 
   String _formatDate(DateTime date) {
-    final now = DateTime.now();
-    final difference = now.difference(date);
-
-    if (difference.inDays < 30) {
-      return '${difference.inDays} days ago';
-    } else if (difference.inDays < 365) {
-      final months = (difference.inDays / 30).floor();
+    final diff = DateTime.now().difference(date);
+    if (diff.inDays < 30) return '${diff.inDays} days ago';
+    if (diff.inDays < 365) {
+      final months = (diff.inDays / 30).floor();
       return '$months ${months == 1 ? 'month' : 'months'} ago';
-    } else {
-      final years = (difference.inDays / 365).floor();
-      return '$years ${years == 1 ? 'year' : 'years'} ago';
     }
+    final years = (diff.inDays / 365).floor();
+    return '$years ${years == 1 ? 'year' : 'years'} ago';
   }
 
   String _formatNumber(int number) {
@@ -931,16 +1049,12 @@ class _ProfilePageState extends State<ProfilePage> {
   }
 
   String _getReadableError(dynamic error) {
-    if (error is FirebaseException) {
-      switch (error.code) {
-        case 'permission-denied':
-          return 'Cannot access profile. Sign in required.';
-        case 'unavailable':
-          return 'Network error. Check your connection.';
-        default:
-          return 'Failed to load profile.';
-      }
-    }
-    return 'An error occurred.';
+    return switch (error) {
+      FirebaseException(code: 'permission-denied') =>
+        'Cannot access profile. Sign in required.',
+      FirebaseException(code: 'unavailable') =>
+        'Network error. Check your connection.',
+      _ => 'Failed to load profile.',
+    };
   }
 }

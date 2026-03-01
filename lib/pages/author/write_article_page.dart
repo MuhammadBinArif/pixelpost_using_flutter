@@ -35,6 +35,20 @@ class _WriteArticlePageState extends State<WriteArticlePage> {
     'Education',
     'Entertainment',
     'Health',
+    'Business',
+    'Food',
+    'Sports',
+    'Science',
+    'Politics',
+    'Finance',
+    'Fashion',
+    'Music',
+    'Movies',
+    'Books',
+    'Gaming',
+    'Art',
+    'Photography',
+    'Other',
   ];
 
   @override
@@ -97,9 +111,12 @@ class _WriteArticlePageState extends State<WriteArticlePage> {
         status: isPublished ? ArticleStatus.published : ArticleStatus.draft,
       );
 
+      // 🔧 CRITICAL FIX: Use toCreateMap() instead of toMap()
+      // toCreateMap() includes 'uploadedTime': FieldValue.serverTimestamp()
+      // toMap() calls toUpdateMap() which EXCLUDES uploadedTime (causing invisible articles)
       await FirebaseFirestore.instance
           .collection('articles')
-          .add(newArticle.toMap());
+          .add(newArticle.toCreateMap());
 
       if (!mounted) return;
 
