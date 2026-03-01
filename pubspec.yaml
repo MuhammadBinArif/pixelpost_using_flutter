@@ -51,12 +51,15 @@ dependencies:
   http: ^1.6.0
   logger: ^2.6.2
   share_plus: ^12.0.1
+  cached_network_image: ^3.2.3 
+  lottie: ^3.3.2
+  connectivity_plus: ^7.0.0
 
 
 flutter_launcher_icons:
   android: "launcher_icon"
   ios: true
-  image_path: "assets/icon/app_icon.png"  # Your main icon
+  image_path: "assets/icon/icon.png"  # Your main icon
   adaptive_icon_background: "#647dff"     # Android background color
   adaptive_icon_foreground: "assets/icon/app_icon_foreground.png"  # Optional: for Android adaptive icons
   min_sdk_android: 21

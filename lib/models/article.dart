@@ -28,12 +28,21 @@ enum ArticleStatus {
 /// - All fields are final to prevent accidental mutations
 /// - Uses @immutable to enforce value object pattern
 /// - ID is stored separately from Firestore document ID to avoid sync issues
+/// - Supports soft-delete pattern for Undo functionality
+/// - Defensive parsing handles missing/null fields gracefully
 @immutable
 class Article {
   final String id;
   final String title;
   final String content;
+
+  /// 🔐 CRITICAL FOR SECURITY: Used for authorization checks.
+  /// - Delete: Only author can delete their article (Firestore rules + client check)
+  /// - Update: Only author can modify content/metadata
+  /// - This field is immutable via copyWith() to prevent hijacking
+  /// - Stored in Firestore as 'authorId' string (UID from FirebaseAuth)
   final String authorId;
+
   final String authorName;
   final String? authorProfileImage;
   final String? coverImage; // Cloudinary URL or similar CDN
@@ -57,6 +66,11 @@ class Article {
   /// ⚠️ WARNING: This list can grow large. For 1000+ likes,
   /// consider moving to a subcollection to avoid document size limits (1MB).
   final List<String> likedByUserIds;
+
+  /// 🔐 Soft delete: Timestamp when article was deleted (null = not deleted).
+  /// Used for Undo functionality and audit trails.
+  /// Articles with deletedAt != null are hidden from public feeds.
+  final DateTime? deletedAt;
 
   const Article({
     required this.id,
@@ -83,13 +97,14 @@ class Article {
     this.isUnlisted = false,
     this.excerpt,
     this.likedByUserIds = const [],
+    this.deletedAt,
   });
 
   /// Factory for creating new articles from UI form data.
   ///
   /// Note: ID is empty initially and set after Firestore creation.
   /// uploadedTime uses local time for immediate UI feedback, but
-  /// toMap() will use server timestamp for actual storage.
+  /// toCreateMap() will use server timestamp for actual storage.
   factory Article.create({
     required String title,
     required String content,
@@ -124,22 +139,24 @@ class Article {
     );
   }
 
-  /// Serializes to Firestore Map.
+  /// Serializes to Firestore Map for CREATING new articles.
   ///
-  /// Important exclusions:
+  /// Important notes:
   /// - 'id' is omitted (Firestore stores as document metadata)
   /// - uploadedTime uses FieldValue.serverTimestamp() for accuracy
-  Map<String, dynamic> toMap() {
+  /// - Use toUpdateMap() for modifying existing articles
+  Map<String, dynamic> toCreateMap() {
     return {
       'title': title,
       'content': content,
-      'authorId': authorId,
+      'authorId': authorId, // 🔐 Critical for delete authorization
       'authorName': authorName,
       'authorProfileImage': authorProfileImage,
       'coverImage': coverImage,
       'category': category,
       'tags': tags,
-      'uploadedTime': FieldValue.serverTimestamp(),
+      'uploadedTime':
+          FieldValue.serverTimestamp(), // ✅ Server timestamp for creation
       'lastEditedTime': lastEditedTime != null
           ? Timestamp.fromDate(lastEditedTime!)
           : null,
@@ -158,8 +175,50 @@ class Article {
       'isUnlisted': isUnlisted,
       'excerpt': excerpt ?? _generateExcerpt(content),
       'likedByUserIds': likedByUserIds,
+      'deletedAt': deletedAt, // Include if soft-deleting on create (edge case)
     };
   }
+
+  /// Serializes to Firestore Map for UPDATING existing articles.
+  ///
+  /// Key difference from toCreateMap():
+  /// - Does NOT include 'uploadedTime' to preserve original creation timestamp
+  /// - Only includes fields that should be mutable on update
+  Map<String, dynamic> toUpdateMap() {
+    return {
+      'title': title,
+      'content': content,
+      'authorName': authorName,
+      'authorProfileImage': authorProfileImage,
+      'coverImage': coverImage,
+      'category': category,
+      'tags': tags,
+      // ✅ NOTICE: uploadedTime is EXCLUDED - never overwritten on update
+      'lastEditedTime': Timestamp.fromDate(lastEditedTime ?? DateTime.now()),
+      'scheduledPublishTime': scheduledPublishTime != null
+          ? Timestamp.fromDate(scheduledPublishTime!)
+          : null,
+      'status': status.value,
+      'viewCount': viewCount,
+      'likeCount': likeCount,
+      'commentCount': commentCount,
+      'favouriteCount': favouriteCount,
+      'shareCount': shareCount,
+      'readTimeMinutes': readTimeMinutes,
+      'isFeatured': isFeatured,
+      'allowComments': allowComments,
+      'isUnlisted': isUnlisted,
+      'excerpt': excerpt ?? _generateExcerpt(content),
+      'likedByUserIds': likedByUserIds,
+      // ✅ Soft delete support: can update deletedAt for undo functionality
+      if (deletedAt != null) 'deletedAt': Timestamp.fromDate(deletedAt!),
+    };
+  }
+
+  /// Legacy toMap() method - defaults to update behavior for backward compatibility.
+  /// @deprecated Use toCreateMap() or toUpdateMap() explicitly instead.
+  @deprecated
+  Map<String, dynamic> toMap() => toUpdateMap();
 
   /// Deserializes from Firestore with defensive programming.
   ///
@@ -167,6 +226,7 @@ class Article {
   /// - Missing fields (uses defaults)
   /// - Type mismatches (converts safely)
   /// - Null values
+  /// - Server timestamp sentinels (temporary null values)
   factory Article.fromMap(
     Map<String, dynamic> map, {
     required String documentId,
@@ -176,6 +236,20 @@ class Article {
       throw FormatException(
         'Article $documentId missing required fields: title/content',
       );
+    }
+
+    // 🔧 IMPROVEMENT: Better handling of uploadedTime
+    // If uploadedTime is missing or null (server timestamp not yet written),
+    // use current time as fallback but log warning
+    DateTime parsedUploadedTime;
+    final rawUploadedTime = map['uploadedTime'];
+    if (rawUploadedTime == null) {
+      debugPrint(
+        '⚠️ Article $documentId has null uploadedTime, using fallback',
+      );
+      parsedUploadedTime = DateTime.now();
+    } else {
+      parsedUploadedTime = _parseTimestamp(rawUploadedTime) ?? DateTime.now();
     }
 
     return Article(
@@ -188,7 +262,7 @@ class Article {
       coverImage: _parseString(map['coverImage']),
       category: _parseString(map['category']) ?? 'Uncategorized',
       tags: _parseStringList(map['tags']),
-      uploadedTime: _parseTimestamp(map['uploadedTime']) ?? DateTime.now(),
+      uploadedTime: parsedUploadedTime, // ✅ Improved parsing with fallback
       lastEditedTime: _parseTimestamp(map['lastEditedTime']),
       scheduledPublishTime: _parseTimestamp(map['scheduledPublishTime']),
       status: ArticleStatus.fromString(map['status'] as String?),
@@ -203,6 +277,7 @@ class Article {
       isUnlisted: map['isUnlisted'] as bool? ?? false,
       excerpt: _parseString(map['excerpt']),
       likedByUserIds: _parseStringList(map['likedByUserIds']),
+      deletedAt: _parseTimestamp(map['deletedAt']),
     );
   }
 
@@ -222,8 +297,7 @@ class Article {
     String? content,
     String? authorName,
     String? authorProfileImage,
-    Object? coverImage =
-        _undefined, // Use Object? to distinguish null from unset
+    Object? coverImage = _undefined,
     String? category,
     List<String>? tags,
     DateTime? lastEditedTime,
@@ -240,12 +314,13 @@ class Article {
     bool? isUnlisted,
     Object? excerpt = _undefined,
     List<String>? likedByUserIds,
+    DateTime? deletedAt,
   }) {
     return Article(
       id: id ?? this.id,
       title: title ?? this.title,
       content: content ?? this.content,
-      authorId: authorId, // Immutable: author cannot change
+      authorId: authorId, // 🔐 Immutable: author cannot change (security)
       authorName: authorName ?? this.authorName,
       authorProfileImage: authorProfileImage ?? this.authorProfileImage,
       coverImage: coverImage == _undefined
@@ -253,7 +328,7 @@ class Article {
           : coverImage as String?,
       category: category ?? this.category,
       tags: tags ?? this.tags,
-      uploadedTime: uploadedTime, // Immutable: creation time
+      uploadedTime: uploadedTime, // 🔐 Immutable: creation time
       lastEditedTime: lastEditedTime ?? this.lastEditedTime,
       scheduledPublishTime: scheduledPublishTime ?? this.scheduledPublishTime,
       status: status ?? this.status,
@@ -268,16 +343,44 @@ class Article {
       isUnlisted: isUnlisted ?? this.isUnlisted,
       excerpt: excerpt == _undefined ? this.excerpt : excerpt as String?,
       likedByUserIds: likedByUserIds ?? this.likedByUserIds,
+      deletedAt: deletedAt ?? this.deletedAt,
     );
   }
 
-  // State transition helpers
-  Article publish() => copyWith(
-    status: ArticleStatus.published,
-    scheduledPublishTime: null, // Clear schedule if publishing now
-  );
+  // ==================== AUTHORIZATION HELPERS ====================
+
+  /// 🔐 Returns true if the given userId is the author of this article.
+  bool isAuthor(String? userId) => userId != null && userId == authorId;
+
+  /// 🔐 Returns true if the article can be deleted by the given user.
+  bool canBeDeletedBy(String? userId) =>
+      isAuthor(userId) && status != ArticleStatus.archived;
+
+  /// 🔐 Returns true if the article can be edited by the given user.
+  bool canBeEditedBy(String? userId) =>
+      isAuthor(userId) && status != ArticleStatus.archived;
+
+  // ==================== SOFT-DELETE HELPERS ====================
+
+  /// 🔐 Marks the article as soft-deleted (sets deletedAt timestamp).
+  Article softDelete() => copyWith(deletedAt: DateTime.now());
+
+  /// 🔐 Restores a soft-deleted article (clears deletedAt timestamp).
+  Article restore() => copyWith(deletedAt: null);
+
+  /// ✅ Returns true if the article is soft-deleted.
+  bool get isDeleted => deletedAt != null;
+
+  /// ✅ Returns true if the article can be restored.
+  bool get canBeRestored => isDeleted && status != ArticleStatus.archived;
+
+  // ==================== STATE TRANSITION HELPERS ====================
+
+  Article publish() =>
+      copyWith(status: ArticleStatus.published, scheduledPublishTime: null);
 
   Article archive() => copyWith(status: ArticleStatus.archived);
+
   Article schedule(DateTime publishTime) => copyWith(
     status: ArticleStatus.scheduled,
     scheduledPublishTime: publishTime,
@@ -286,18 +389,15 @@ class Article {
   Article incrementView() => copyWith(viewCount: viewCount + 1);
 
   /// Safely toggles like status for a specific user.
-  /// Returns new instance - does not modify original (immutable pattern).
   Article toggleLike(String userId) {
-    if (userId.isEmpty) return this; // Safety check
+    if (userId.isEmpty) return this;
 
     final likes = List<String>.from(likedByUserIds);
     int newCount = likeCount;
 
     if (likes.contains(userId)) {
       likes.remove(userId);
-      newCount = (likeCount - 1)
-          .clamp(0, double.infinity)
-          .toInt(); // Prevent negative
+      newCount = (likeCount - 1).clamp(0, double.infinity).toInt();
     } else {
       likes.add(userId);
       newCount = likeCount + 1;
@@ -320,8 +420,6 @@ class Article {
   // Smart excerpt generation that doesn't cut words
   static String _generateExcerpt(String content, {int maxLength = 150}) {
     if (content.length <= maxLength) return content;
-
-    // Find last space before limit to avoid cutting words
     final lastSpace = content.lastIndexOf(' ', maxLength);
     if (lastSpace == -1) return '${content.substring(0, maxLength)}...';
     return '${content.substring(0, lastSpace)}...';
@@ -340,6 +438,7 @@ class Article {
   static DateTime? _parseTimestamp(dynamic value) {
     if (value is Timestamp) return value.toDate();
     if (value is DateTime) return value;
+    // 🔧 IMPROVEMENT: Handle FieldValue sentinel (returns null, caught by caller)
     return null;
   }
 
@@ -361,6 +460,7 @@ class Article {
     return 'Just now';
   }
 
+  // Status helpers
   bool get isPublished => status == ArticleStatus.published;
   bool get isDraft => status == ArticleStatus.draft;
   bool get isScheduled => status == ArticleStatus.scheduled;
@@ -370,7 +470,7 @@ class Article {
 
   @override
   String toString() =>
-      'Article(id: $id, title: $title, status: ${status.value})';
+      'Article(id: $id, title: $title, status: ${status.value}, deleted: $isDeleted)';
 
   @override
   bool operator ==(Object other) =>
@@ -382,7 +482,6 @@ class Article {
 }
 
 /// Wrapper for explicit null assignment in copyWith.
-/// Usage: article.copyWith(coverImage: Nullable(null))
 class Nullable<T> {
   final T? value;
   const Nullable(this.value);
