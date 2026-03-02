@@ -39,7 +39,7 @@ class AuthGate extends StatelessWidget {
         }
 
         // If user is logged in AND verified → show main app
-        return const HomePage();
+        return const MainPage();
       },
     );
   }
