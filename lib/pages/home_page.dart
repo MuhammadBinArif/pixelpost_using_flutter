@@ -48,12 +48,13 @@ class _HomePageState extends State<HomePage> {
   /// Without this filter, security rules return empty results for unauthenticated users.
   Widget _buildContent(double height) {
     return FutureBuilder<QuerySnapshot>(
-      // Use FutureBuilder first to get detailed error info
+      // ✅ FIX: Added .limit(50) to satisfy the Security Rules
       future: FirebaseFirestore.instance
           .collection('articles')
           .where('status', isEqualTo: 'published')
           .orderBy('uploadedTime', descending: true)
-          .get(), // Use .get() instead of .snapshots() for clearer errors
+          .limit(50) // <--- ADD THIS LINE
+          .get(),
       builder: (context, snapshot) {
         // CRITICAL DEBUG OUTPUT - Check your console
         print('╔════════════════════════════════════════════════════════╗');

@@ -21,7 +21,13 @@ class _ArticleDetailPageState extends State<ArticleDetailPage> {
   bool _isLiked = false;
   bool _isBookmarked = false;
   bool _isLoadingActions = false;
+  bool _isPostingComment = false; // ✅ NEW: Tracks if comment is being sent
   final String? _currentUserId = FirebaseAuth.instance.currentUser?.uid;
+
+  // ✅ NEW: Controller for Comment Input
+  final TextEditingController _commentController = TextEditingController();
+  final ScrollController _scrollController =
+      ScrollController(); // To scroll to comments
 
   @override
   void initState() {
@@ -39,8 +45,112 @@ class _ArticleDetailPageState extends State<ArticleDetailPage> {
 
   @override
   void dispose() {
-    // Clean up any controllers/timers if added in future
+    // ✅ Dispose controllers to prevent memory leaks
+    _commentController.dispose();
+    _scrollController.dispose();
     super.dispose();
+  }
+
+  // ==================== COMMENT FUNCTIONALITY ====================
+
+  /// Post a new comment to the subcollection.
+  /// Saves author details (denormalized) for performance.
+  /// Post a new comment to the subcollection.
+  /// Saves author details (denormalized) for performance.
+  Future<void> _addComment() async {
+    final commentText = _commentController.text.trim();
+
+    // Double check safety
+    if (commentText.isEmpty) return;
+
+    if (_currentUserId == null) {
+      if (!mounted) return;
+      _showLoginRequiredDialog();
+      return;
+    }
+
+    // Close keyboard
+    FocusScope.of(context).unfocus();
+
+    // ✅ START LOADING STATE
+    if (mounted) {
+      setState(() => _isPostingComment = true);
+    }
+
+    try {
+      // 1. Fetch current user details to save with the comment
+      final userDoc = await FirebaseFirestore.instance
+          .collection('users')
+          .doc(_currentUserId)
+          .get();
+
+      if (!userDoc.exists) {
+        throw Exception(
+          'User profile not found. Please logout and login again.',
+        );
+      }
+
+      final userData = userDoc.data() as Map<String, dynamic>;
+      final authorName =
+          userData['displayName'] ?? userData['name'] ?? 'Anonymous';
+      final authorImage =
+          userData['photoURL'] ?? userData['profileImage'] ?? '';
+
+      // 2. Add comment to subcollection
+      await FirebaseFirestore.instance
+          .collection('articles')
+          .doc(_article.id)
+          .collection('comments')
+          .add({
+            'content': commentText,
+            'authorId': _currentUserId,
+            'authorName': authorName,
+            'authorProfileImage': authorImage,
+            'timestamp': FieldValue.serverTimestamp(),
+          });
+
+      // 3. Increment comment count on the parent article atomically
+      await FirebaseFirestore.instance
+          .collection('articles')
+          .doc(_article.id)
+          .update({'commentCount': FieldValue.increment(1)});
+
+      // 4. Update local state immediately (Optimistic UI)
+      if (mounted) {
+        setState(() {
+          _commentController.clear();
+          // Try to update local article model safely
+          try {
+            _article = _article.copyWith(
+              commentCount: _article.commentCount + 1,
+            );
+          } catch (e) {
+            // Handle if copyWith isn't fully implemented in model yet
+            debugPrint('Model copyWith warning: $e');
+          }
+        });
+
+        // ✅ SUCCESS SNACKBAR
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('💬 Comment posted successfully!'),
+            backgroundColor: Colors.green,
+            duration: Duration(seconds: 2),
+          ),
+        );
+      }
+    } catch (e) {
+      debugPrint('❌ [COMMENT ERROR] $e');
+      if (mounted) {
+        // ✅ ERROR SNACKBAR
+        _showError('Failed to post comment: ${e.toString()}');
+      }
+    } finally {
+      // ✅ STOP LOADING STATE
+      if (mounted) {
+        setState(() => _isPostingComment = false);
+      }
+    }
   }
 
   // ==================== DELETE & UNDO FUNCTIONALITY ====================
@@ -253,7 +363,6 @@ class _ArticleDetailPageState extends State<ArticleDetailPage> {
   // ==================== LIKE/BOOKMARK FUNCTIONALITY ====================
 
   /// Check if current user has liked/bookmarked this article
-  /// Check if current user has liked/bookmarked this article
   void _checkUserActions() {
     if (_currentUserId == null) {
       debugPrint('⚠️ [CHECK] No user logged in');
@@ -359,7 +468,6 @@ class _ArticleDetailPageState extends State<ArticleDetailPage> {
   }
 
   /// Toggle bookmark/save article - ✅ WITH toUpdateMap()
-  /// Toggle bookmark/save article - ✅ WITH PROPER mounted checks
   Future<void> _toggleBookmark() async {
     // ✅ Guard before any UI interaction
     if (_currentUserId == null) {
@@ -701,6 +809,7 @@ class _ArticleDetailPageState extends State<ArticleDetailPage> {
       backgroundColor: Colors.white,
       body: SafeArea(
         child: SingleChildScrollView(
+          controller: _scrollController, // Attach scroll controller
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -770,6 +879,12 @@ class _ArticleDetailPageState extends State<ArticleDetailPage> {
                     _buildInteractiveStats(),
 
                     const SizedBox(height: 32),
+
+                    // ✅ NEW: Comments Section
+                    _buildCommentsSection(),
+
+                    // Add bottom padding so content isn't hidden behind the nav bar
+                    SizedBox(height: height * 0.1),
                   ],
                 ),
               ),
@@ -968,6 +1083,190 @@ class _ArticleDetailPageState extends State<ArticleDetailPage> {
     );
   }
 
+  // ==================== COMMENTS UI ====================
+
+  /// Builds the comment list and input field
+  Widget _buildCommentsSection() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        // Section Header
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 4.0),
+          child: MyText(
+            text: 'Comments (${_article.commentCount})',
+            fontsize: 20,
+            fontWeight: FontWeight.bold,
+          ),
+        ),
+        const SizedBox(height: 16),
+
+        // Comments List (Real-time)
+        StreamBuilder<QuerySnapshot>(
+          stream: FirebaseFirestore.instance
+              .collection('articles')
+              .doc(_article.id)
+              .collection('comments')
+              .orderBy('timestamp', descending: true)
+              .snapshots(),
+          builder: (context, snapshot) {
+            if (snapshot.connectionState == ConnectionState.waiting) {
+              return const Center(child: CircularProgressIndicator());
+            }
+            if (!snapshot.hasData || snapshot.data!.docs.isEmpty) {
+              return Padding(
+                padding: const EdgeInsets.symmetric(vertical: 20.0),
+                child: Center(
+                  child: MyText(
+                    text: 'No comments yet. Be the first!',
+                    color: Colors.grey,
+                  ),
+                ),
+              );
+            }
+
+            final comments = snapshot.data!.docs;
+            return ListView.separated(
+              shrinkWrap: true, // Important for inside SingleChildScrollView
+              physics:
+                  const NeverScrollableScrollPhysics(), // Disable list scrolling
+              itemCount: comments.length,
+              separatorBuilder: (ctx, index) => const Divider(),
+              itemBuilder: (context, index) {
+                final comment = comments[index].data() as Map<String, dynamic>;
+                return _buildCommentItem(comment);
+              },
+            );
+          },
+        ),
+
+        const SizedBox(height: 16),
+
+        // Comment Input Field
+        _buildCommentInput(),
+      ],
+    );
+  }
+
+  /// Individual Comment Item Widget
+  Widget _buildCommentItem(Map<String, dynamic> comment) {
+    final authorName = comment['authorName'] ?? 'Anonymous';
+    final authorImage = comment['authorProfileImage'] ?? '';
+    final content = comment['content'] ?? '';
+    final timestamp = comment['timestamp'] as Timestamp?;
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 8.0),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          // Avatar
+          CircleAvatar(
+            radius: 20,
+            backgroundImage: authorImage.isNotEmpty
+                ? NetworkImage(authorImage)
+                : null,
+            child: authorImage.isEmpty
+                ? Text(
+                    authorName[0].toUpperCase(),
+                    style: const TextStyle(fontWeight: FontWeight.bold),
+                  )
+                : null,
+          ),
+          const SizedBox(width: 12),
+          // Comment Content
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Text(
+                      authorName,
+                      style: const TextStyle(
+                        fontWeight: FontWeight.bold,
+                        fontSize: 14,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    if (timestamp != null)
+                      Text(
+                        _getTimeAgo(timestamp.toDate()),
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: Colors.grey,
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  content,
+                  style: const TextStyle(fontSize: 14, height: 1.4),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Input field for writing comments
+  /// Input field for writing comments
+  Widget _buildCommentInput() {
+    final bool isButtonEnabled =
+        _commentController.text.trim().isNotEmpty && !_isPostingComment;
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(
+        color: Colors.grey[100],
+        borderRadius: BorderRadius.circular(30),
+        border: Border.all(color: Colors.grey[300]!),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: TextField(
+              controller: _commentController,
+              // ✅ FIX: Force rebuild when typing to update button state
+              onChanged: (text) => setState(() {}),
+              decoration: const InputDecoration(
+                hintText: 'Write a comment...',
+                border: InputBorder.none,
+                contentPadding: EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 8,
+                ),
+              ),
+              maxLines: null,
+              textCapitalization: TextCapitalization.sentences,
+            ),
+          ),
+          // ✅ FIX: Check enabled state and show loading indicator
+          if (_isPostingComment)
+            const Padding(
+              padding: EdgeInsets.all(12.0),
+              child: SizedBox(
+                width: 20,
+                height: 20,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              ),
+            )
+          else
+            IconButton(
+              onPressed: isButtonEnabled ? _addComment : null,
+              icon: Icon(
+                Icons.send,
+                color: isButtonEnabled ? Colors.blue : Colors.grey,
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildBottomActionBar() {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
@@ -1032,5 +1331,15 @@ class _ArticleDetailPageState extends State<ArticleDetailPage> {
     if (number < 1000) return number.toString();
     if (number < 1000000) return '${(number / 1000).toStringAsFixed(1)}K';
     return '${(number / 1000000).toStringAsFixed(1)}M';
+  }
+
+  // Helper to format time for comments (simple version)
+  String _getTimeAgo(DateTime date) {
+    final now = DateTime.now();
+    final difference = now.difference(date);
+    if (difference.inMinutes < 1) return 'Just now';
+    if (difference.inMinutes < 60) return '${difference.inMinutes}m ago';
+    if (difference.inHours < 24) return '${difference.inHours}h ago';
+    return '${difference.inDays}d ago';
   }
 }
