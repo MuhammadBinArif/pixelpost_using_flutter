@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart' hide User;
 import 'package:pixelpost_using_flutter/models/article.dart';
+import 'package:pixelpost_using_flutter/pages/explore_page.dart';
 import 'package:pixelpost_using_flutter/widgets/article_detail_page.dart';
 import 'package:pixelpost_using_flutter/widgets/my_text.dart';
 import 'package:pixelpost_using_flutter/utils/animations/page_animations.dart';
@@ -477,12 +478,20 @@ class _SavedPageState extends State<SavedPage> {
             ),
             const SizedBox(height: 20),
             ElevatedButton.icon(
+              // ✅ UPDATED: Navigate to ExplorePage
               onPressed: () {
-                // Navigate to ExplorePage
-                // Navigator.of(context).pushNamed('/explore');
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(builder: (context) => const ExplorePage()),
+                );
               },
               icon: const Icon(Icons.explore),
               label: const Text('Explore Stories'),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color.fromARGB(255, 100, 125, 255),
+                //  Colors.blue, // Optional: Make it stand out
+                foregroundColor: Colors.white,
+              ),
             ),
           ],
         ),
@@ -786,6 +795,12 @@ class _SavedPageState extends State<SavedPage> {
                                       if (loadingProgress == null) return child;
                                       return const Center(
                                         child: CircularProgressIndicator(
+                                          color: Color.fromARGB(
+                                            255,
+                                            100,
+                                            125,
+                                            255,
+                                          ),
                                           strokeWidth: 2,
                                         ),
                                       );

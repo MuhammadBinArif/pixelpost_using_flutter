@@ -31,13 +31,26 @@ class _ExplorePageState extends State<ExplorePage> {
   // Available categories
   final List<String> _categories = [
     'Technology',
-    'Science',
-    'Health',
-    'Business',
-    'Entertainment',
-    'Sports',
+    'Coding',
+    'Travel',
     'Lifestyle',
     'Education',
+    'Entertainment',
+    'Health',
+    'Business',
+    'Food',
+    'Sports',
+    'Science',
+    'Politics',
+    'Finance',
+    'Fashion',
+    'Music',
+    'Movies',
+    'Books',
+    'Gaming',
+    'Art',
+    'Photography',
+    'Other',
   ];
 
   @override

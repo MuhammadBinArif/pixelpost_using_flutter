@@ -16,12 +16,13 @@ void main() async {
       options: DefaultFirebaseOptions.currentPlatform,
     );
 
-    // 🔧 TEMPORARY: Verify Firestore is working (remove after debugging)
-    await _verifyFirebaseConnection();
+    // ✅ FIX: Comment out or delete this line.
+    // It is crashing the app because the query doesn't match your Security Rules.
+    // await _verifyFirebaseConnection();
   } catch (e) {
     debugPrint('❌ Firebase initialization failed: $e');
     runApp(FirebaseErrorApp(error: e.toString()));
-    return; // CRITICAL: Stop here if Firebase fails
+    return;
   }
 
   // Create services and providers BEFORE runApp
