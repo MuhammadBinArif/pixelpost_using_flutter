@@ -113,7 +113,7 @@ class ArticleProvider extends ChangeNotifier {
         .get();
 
     for (final doc in snapshot.docs) {
-      final data = doc.data() as Map<String, dynamic>;
+      final data = doc.data();
       if (data['uploadedTime'] == null) {
         await doc.reference.update({
           'uploadedTime': FieldValue.serverTimestamp(),

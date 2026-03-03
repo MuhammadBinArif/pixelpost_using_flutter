@@ -21,7 +21,8 @@ class ProfilePage extends StatefulWidget {
 }
 
 class _ProfilePageState extends State<ProfilePage> {
-  User? _currentUser;
+  // ✅ NEW CODE (Fixed)
+  dynamic _currentUser;
   bool _isLoading = true;
   String? _errorMessage;
   File? _selectedImage;
@@ -29,6 +30,8 @@ class _ProfilePageState extends State<ProfilePage> {
   bool _isEditing = false;
   bool _isSaving = false;
   bool _isTempImage = false; // ✅ Track temp image for cleanup
+
+  bool _showAllArticles = false;
 
   final TextEditingController _nameController = TextEditingController();
   final TextEditingController _bioController = TextEditingController();
@@ -40,6 +43,84 @@ class _ProfilePageState extends State<ProfilePage> {
   void initState() {
     super.initState();
     _loadUserProfile();
+  }
+
+  /// ✅ NEW: Builds a vertical list for "Show All" view
+  Widget _buildVerticalArticleList(List<Article> articles, bool isOwner) {
+    return ListView.separated(
+      shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(), // Allow parent scroll
+      itemCount: articles.length,
+      separatorBuilder: (context, index) => const Divider(height: 1),
+      itemBuilder: (context, index) {
+        final article = articles[index];
+        return ListTile(
+          contentPadding: EdgeInsets.zero,
+          leading: article.coverImage?.isNotEmpty == true
+              ? ClipRRect(
+                  borderRadius: BorderRadius.circular(8),
+                  child: Image.network(
+                    article.coverImage!,
+                    width: 60,
+                    height: 60,
+                    fit: BoxFit.cover,
+                    errorBuilder: (_, _, _) => Container(
+                      width: 60,
+                      height: 60,
+                      color: Colors.grey[200],
+                      child: const Icon(Icons.article, size: 24),
+                    ),
+                  ),
+                )
+              : Container(
+                  width: 60,
+                  height: 60,
+                  color: Colors.grey[200],
+                  child: const Icon(Icons.article, size: 24),
+                ),
+          title: Text(
+            article.title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontWeight: FontWeight.w600),
+          ),
+          subtitle: Text(
+            '${article.viewCount} views • ${article.getTimeAgo()}',
+            style: const TextStyle(fontSize: 12, color: Colors.grey),
+          ),
+          trailing: isOwner
+              ? Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (article.isDraft)
+                      IconButton(
+                        icon: const Icon(
+                          Icons.publish,
+                          size: 18,
+                          color: Colors.green,
+                        ),
+                        onPressed: () => _publishArticle(article),
+                        tooltip: 'Publish',
+                        padding: EdgeInsets.zero,
+                        constraints: const BoxConstraints(),
+                      ),
+                    IconButton(
+                      icon: const Icon(Icons.edit, size: 18),
+                      onPressed: () => _editArticle(article),
+                      tooltip: 'Edit',
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints(),
+                    ),
+                  ],
+                )
+              : null,
+          onTap: () {
+            // Navigate to detail (Assuming you have the logic or it's in ArticleDetailPage)
+            // Navigator.push(...);
+          },
+        );
+      },
+    );
   }
 
   // ==================== UTILITY HELPERS ====================
@@ -345,21 +426,54 @@ class _ProfilePageState extends State<ProfilePage> {
     }
   }
 
+  Widget _buildHorizontalArticleList(List<Article> articles, bool isOwner) {
+    return ListView.builder(
+      scrollDirection: Axis.horizontal,
+      itemCount: articles.length,
+      itemBuilder: (context, index) =>
+          _buildArticleCard(articles[index], isOwner),
+    );
+  }
+
   // ==================== ARTICLES SECTION (OPTIMIZED) ====================
 
   Widget _buildMyArticlesSection() {
     final isOwner = _currentUser?.id == _userId;
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const MyText(
-          text: "My Articles",
-          fontsize: 20,
-          fontWeight: FontWeight.w600,
+        // ✅ UPDATED: Header with "More" / "Show Less" button
+        Row(
+          children: [
+            const MyText(
+              text: "My Articles",
+              fontsize: 20,
+              fontWeight: FontWeight.w600,
+            ),
+            const Spacer(),
+            // Only show "More" button if user has articles
+            TextButton(
+              onPressed: () {
+                setState(() {
+                  _showAllArticles = !_showAllArticles;
+                });
+              },
+              child: MyText(
+                text: _showAllArticles ? "Show Less" : "More",
+                color: Colors.blue,
+                fontsize: 14,
+              ),
+            ),
+          ],
         ),
         const SizedBox(height: 12),
+
+        // ✅ UPDATED: StreamBuilder that decides what to show
         SizedBox(
-          height: 220,
+          height: _showAllArticles
+              ? null
+              : 220, // Auto height for vertical, fixed for horizontal
           child: StreamBuilder<QuerySnapshot>(
             stream: _getArticlesQuery(isOwner),
             builder: (context, snapshot) {
@@ -370,30 +484,45 @@ class _ProfilePageState extends State<ProfilePage> {
                 return Center(child: Text('Error: ${snapshot.error}'));
               }
 
-              final articles =
+              // 1. Get all articles from Firestore
+              final allArticles =
                   snapshot.data?.docs
                       .map((doc) => Article.fromFirestore(doc))
                       .whereType<Article>()
                       .toList() ??
                   [];
-              if (articles.isEmpty) {
+
+              if (allArticles.isEmpty) {
                 return Center(
-                  child: Text(
-                    isOwner
-                        ? 'No articles yet\nTap + to create!'
-                        : 'No published articles',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(color: Colors.grey[600]),
+                  child: Padding(
+                    padding: const EdgeInsets.all(20.0),
+                    child: Text(
+                      isOwner
+                          ? 'No articles yet\nTap + to create!'
+                          : 'No published articles',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: Colors.grey[600]),
+                    ),
                   ),
                 );
               }
 
-              return ListView.builder(
-                scrollDirection: Axis.horizontal,
-                itemCount: articles.length,
-                itemBuilder: (context, index) =>
-                    _buildArticleCard(articles[index], isOwner),
-              );
+              // 2. Logic: Decide which list to show
+              List<Article> displayArticles;
+
+              if (_showAllArticles) {
+                // Show ALL, sorted by Date (Newest First)
+                displayArticles = allArticles;
+                return _buildVerticalArticleList(displayArticles, isOwner);
+              } else {
+                // Show MOST POPULAR (Sorted by View Count), limited to 5
+                final popularArticles = List<Article>.from(allArticles);
+                popularArticles.sort(
+                  (a, b) => b.viewCount.compareTo(a.viewCount),
+                );
+                displayArticles = popularArticles.take(5).toList();
+                return _buildHorizontalArticleList(displayArticles, isOwner);
+              }
             },
           ),
         ),
@@ -402,11 +531,16 @@ class _ProfilePageState extends State<ProfilePage> {
   }
 
   Stream<QuerySnapshot> _getArticlesQuery(bool isOwner) {
+    // ✅ FIX: Added .limit(50) to satisfy Security Rules
     var query = FirebaseFirestore.instance
         .collection('articles')
         .where('authorId', isEqualTo: _userId)
-        .orderBy('uploadedTime', descending: true);
-    if (!isOwner) query = query.where('status', isEqualTo: 'published');
+        .orderBy('uploadedTime', descending: true)
+        .limit(50); // <--- THIS WAS MISSING
+
+    if (!isOwner) {
+      query = query.where('status', isEqualTo: 'published');
+    }
     return query.snapshots();
   }
 

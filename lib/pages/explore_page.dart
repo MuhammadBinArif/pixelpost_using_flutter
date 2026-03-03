@@ -25,6 +25,8 @@ class _ExplorePageState extends State<ExplorePage> {
   String _searchQuery = '';
   String? _selectedCategory;
 
+  bool _isCategoryExpanded = false;
+
   // Debounce timer for search (prevents filtering on every keystroke)
   Timer? _debounceTimer;
 
@@ -353,31 +355,70 @@ class _ExplorePageState extends State<ExplorePage> {
   }
 
   Widget _buildCategoryChips(double width) {
+    // ✅ CONFIG: How many categories to show before "More" button
+    const int initialCategoryCount = 5;
+
+    // Logic: Determine which categories to show
+    // If expanded, show all. If not, show only the top 5 (Most Common).
+    final List<String> visibleCategories = _isCategoryExpanded
+        ? _categories
+        : _categories.take(initialCategoryCount).toList();
+
     return Wrap(
       spacing: width * 0.03,
       runSpacing: 8,
-      children: _categories.map((category) {
-        final isSelected = _selectedCategory == category;
-        return ChoiceChip(
-          label: Text(category),
-          selected: isSelected,
-          onSelected: (selected) => _onCategorySelected(category),
-          selectedColor: Colors.blue[100],
-          backgroundColor: Colors.grey[100],
-          labelStyle: TextStyle(
-            color: isSelected ? Colors.blue[800] : Colors.black87,
-            fontWeight: isSelected ? FontWeight.w600 : FontWeight.normal,
-          ),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(20),
-            side: BorderSide(
-              color: isSelected ? Colors.blue : Colors.transparent,
-              width: 1,
+      children: [
+        // 1. Render the visible category chips
+        ...visibleCategories.map((category) {
+          final isSelected = _selectedCategory == category;
+          return ChoiceChip(
+            label: Text(category),
+            selected: isSelected,
+            onSelected: (selected) => _onCategorySelected(category),
+            selectedColor: Colors.blue[100],
+            backgroundColor: Colors.grey[100],
+            labelStyle: TextStyle(
+              color: isSelected ? Colors.blue[800] : Colors.black87,
+              fontWeight: isSelected ? FontWeight.w600 : FontWeight.normal,
             ),
-          ),
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-        );
-      }).toList(),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(20),
+              side: BorderSide(
+                color: isSelected ? Colors.blue : Colors.transparent,
+                width: 1,
+              ),
+            ),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          );
+        }),
+
+        // 2. Render the "More / Less" Toggle Button
+        // Only show this if we have more categories than the initial limit
+        if (_categories.length > initialCategoryCount) _buildMoreLessChip(),
+      ],
+    );
+  }
+
+  /// ✅ NEW: Helper to build the "More" / "Less" toggle button
+  Widget _buildMoreLessChip() {
+    return ActionChip(
+      label: Text(_isCategoryExpanded ? 'Less' : 'More'),
+      onPressed: () {
+        setState(() {
+          _isCategoryExpanded = !_isCategoryExpanded;
+        });
+      },
+      avatar: Icon(
+        _isCategoryExpanded ? Icons.expand_less : Icons.expand_more,
+        size: 18,
+      ),
+      backgroundColor: Colors.grey[200],
+      side: BorderSide(color: Colors.grey[400]!),
+      labelStyle: const TextStyle(
+        color: Colors.black87,
+        fontWeight: FontWeight.w500,
+      ),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
     );
   }
 

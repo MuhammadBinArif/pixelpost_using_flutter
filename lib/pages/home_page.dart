@@ -116,7 +116,7 @@ class _HomePageState extends State<HomePage> {
             final article = Article.fromFirestore(doc);
             articles.add(article);
             print('✅ Success: ${article.title}');
-          } catch (e, stack) {
+          } catch (e) {
             errors.add('${doc.id}: $e');
             print('❌ Failed to parse ${doc.id}: $e');
           }
